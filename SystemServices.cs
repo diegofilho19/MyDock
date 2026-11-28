@@ -1,0 +1,1165 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using System.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Windows.Devices.Bluetooth;
+using Windows.Devices.Enumeration;
+using Windows.Devices.Radios;
+using Windows.Foundation;
+using Windows.Media.Control;
+using Windows.Storage.Streams;
+
+namespace MyDock
+{
+    public static class WinRtHelper
+    {
+        public static T AwaitOp<T>(IAsyncOperation<T> op, int timeoutMs)
+        {
+            if (op == null) return default(T);
+            using (ManualResetEventSlim mre = new ManualResetEventSlim(false))
+            {
+                op.Completed = delegate(IAsyncOperation<T> asyncInfo, AsyncStatus status)
+                {
+                    mre.Set();
+                };
+                if (op.Status == AsyncStatus.Completed)
+                {
+                    return op.GetResults();
+                }
+                if (mre.Wait(timeoutMs) && op.Status == AsyncStatus.Completed)
+                {
+                    return op.GetResults();
+                }
+            }
+            return default(T);
+        }
+    }
+
+    public static class RadioService
+    {
+        public static bool IsRadioOn(RadioKind kind)
+        {
+            try
+            {
+                IReadOnlyList<Radio> radios = WinRtHelper.AwaitOp(Radio.GetRadiosAsync(), 1500);
+                if (radios == null) return false;
+                foreach (Radio r in radios)
+                {
+                    if (r.Kind == kind)
+                    {
+                        return r.State == RadioState.On;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool HasRadio(RadioKind kind)
+        {
+            try
+            {
+                IReadOnlyList<Radio> radios = WinRtHelper.AwaitOp(Radio.GetRadiosAsync(), 1500);
+                if (radios == null) return false;
+                foreach (Radio r in radios)
+                {
+                    if (r.Kind == kind) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool SetRadioState(RadioKind kind, bool turnOn)
+        {
+            try
+            {
+                WinRtHelper.AwaitOp(Radio.RequestAccessAsync(), 1500);
+                IReadOnlyList<Radio> radios = WinRtHelper.AwaitOp(Radio.GetRadiosAsync(), 1500);
+                if (radios == null) return false;
+                foreach (Radio r in radios)
+                {
+                    if (r.Kind == kind)
+                    {
+                        RadioAccessStatus status = WinRtHelper.AwaitOp(
+                            r.SetStateAsync(turnOn ? RadioState.On : RadioState.Off), 2500);
+                        return status == RadioAccessStatus.Allowed;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+    }
+
+    public class AudioOutputDevice
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public bool IsDefault { get; set; }
+    }
+
+    public static class AudioDeviceService
+    {
+        [ComImport]
+        [Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+        private class MMDeviceEnumeratorComObject { }
+
+        [ComImport]
+        [Guid("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9")]
+        private class PolicyConfigClientComObject { }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROPERTYKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct PROPVARIANT
+        {
+            [FieldOffset(0)] public ushort vt;
+            [FieldOffset(8)] public IntPtr pwszVal;
+        }
+
+        [DllImport("ole32.dll")]
+        private static extern int PropVariantClear(ref PROPVARIANT pvar);
+
+        [Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDeviceEnumerator
+        {
+            [PreserveSig]
+            int EnumAudioEndpoints(int dataFlow, int dwStateMask, out IMMDeviceCollection ppDevices);
+            [PreserveSig]
+            int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+        }
+
+        [Guid("0BD7A1BE-7A1A-44DB-8397-CC5392387B5E"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDeviceCollection
+        {
+            [PreserveSig]
+            int GetCount(out uint pcDevices);
+            [PreserveSig]
+            int Item(uint nDevice, out IMMDevice ppDevice);
+        }
+
+        [Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IMMDevice
+        {
+            [PreserveSig]
+            int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+            [PreserveSig]
+            int OpenPropertyStore(int stgmAccess, out IPropertyStore ppProperties);
+            [PreserveSig]
+            int GetId([MarshalAs(UnmanagedType.LPWStr)] out string ppstrId);
+        }
+
+        [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPropertyStore
+        {
+            [PreserveSig]
+            int GetCount(out uint cProps);
+            [PreserveSig]
+            int GetAt(uint iProp, out PROPERTYKEY pkey);
+            [PreserveSig]
+            int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        }
+
+        [Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IAudioEndpointVolume
+        {
+            int RegisterControlChangeNotify(IntPtr pNotify);
+            int UnregisterControlChangeNotify(IntPtr pNotify);
+            int GetChannelCount(out uint pnChannelCount);
+            int SetMasterVolumeLevel(float fLevelDB, ref Guid pguidEventContext);
+            int SetMasterVolumeLevelScalar(float fLevel, ref Guid pguidEventContext);
+            int GetMasterVolumeLevel(out float pfLevelDB);
+            int GetMasterVolumeLevelScalar(out float pfLevel);
+            int SetChannelVolumeLevel(uint nChannel, float fLevelDB, ref Guid pguidEventContext);
+            int SetChannelVolumeLevelScalar(uint nChannel, float fLevel, ref Guid pguidEventContext);
+            int GetChannelVolumeLevel(uint nChannel, out float pfLevelDB);
+            int GetChannelVolumeLevelScalar(uint nChannel, out float pfLevel);
+            int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, ref Guid pguidEventContext);
+            int GetMute(out bool pbMute);
+        }
+
+        [Guid("F8679F50-850A-41CF-9C72-430F290290C8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IPolicyConfig
+        {
+            int GetMixFormat(string pszDeviceName, IntPtr ppFormat);
+            int GetDeviceFormat(string pszDeviceName, int bDefault, IntPtr ppFormat);
+            int ResetDeviceFormat(string pszDeviceName);
+            int SetDeviceFormat(string pszDeviceName, IntPtr pEndpointFormat, IntPtr mixFormat);
+            int GetProcessingPeriod(string pszDeviceName, int bDefault, IntPtr pmftDefaultPeriod, IntPtr pmftMinimumPeriod);
+            int SetProcessingPeriod(string pszDeviceName, IntPtr pmftPeriod);
+            int GetShareMode(string pszDeviceName, IntPtr pMode);
+            int SetShareMode(string pszDeviceName, IntPtr mode);
+            int GetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+            int SetPropertyValue(string pszDeviceName, int bFxStore, IntPtr key, IntPtr pv);
+            [PreserveSig]
+            int SetDefaultEndpoint([MarshalAs(UnmanagedType.LPWStr)] string wszDeviceId, int role);
+            int SetEndpointVisibility(string pszDeviceName, int bVisible);
+        }
+
+        private static IAudioEndpointVolume GetEndpointVolume()
+        {
+            try
+            {
+                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                IMMDevice device;
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out device) != 0 || device == null)
+                    return null;
+
+                Guid iid = new Guid("5CDF2C82-841E-4546-9722-0CF74078229A");
+                object obj;
+                if (device.Activate(ref iid, 23, IntPtr.Zero, out obj) != 0)
+                    return null;
+
+                return obj as IAudioEndpointVolume;
+            }
+            catch { return null; }
+        }
+
+        public static float GetVolume()
+        {
+            IAudioEndpointVolume vol = GetEndpointVolume();
+            if (vol == null) return 0.5f;
+            float level = 0.5f;
+            try { vol.GetMasterVolumeLevelScalar(out level); } catch { }
+            return level;
+        }
+
+        public static void SetVolume(float level)
+        {
+            IAudioEndpointVolume vol = GetEndpointVolume();
+            if (vol == null) return;
+            try
+            {
+                Guid ctx = Guid.Empty;
+                vol.SetMasterVolumeLevelScalar(Math.Max(0f, Math.Min(1f, level)), ref ctx);
+            }
+            catch { }
+        }
+
+        public static bool GetMute()
+        {
+            IAudioEndpointVolume vol = GetEndpointVolume();
+            if (vol == null) return false;
+            bool muted = false;
+            try { vol.GetMute(out muted); } catch { }
+            return muted;
+        }
+
+        public static void SetMute(bool muted)
+        {
+            IAudioEndpointVolume vol = GetEndpointVolume();
+            if (vol == null) return;
+            try
+            {
+                Guid ctx = Guid.Empty;
+                vol.SetMute(muted, ref ctx);
+            }
+            catch { }
+        }
+
+        public static List<AudioOutputDevice> ListOutputDevices()
+        {
+            List<AudioOutputDevice> list = new List<AudioOutputDevice>();
+            try
+            {
+                IMMDeviceEnumerator enumerator = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+                string defaultId = "";
+                IMMDevice defDev;
+                if (enumerator.GetDefaultAudioEndpoint(0, 1, out defDev) == 0 && defDev != null)
+                {
+                    defDev.GetId(out defaultId);
+                }
+
+                IMMDeviceCollection col;
+                if (enumerator.EnumAudioEndpoints(0, 1, out col) != 0 || col == null)
+                    return list;
+
+                uint count = 0;
+                col.GetCount(out count);
+
+                PROPERTYKEY pkeyFriendly = new PROPERTYKEY
+                {
+                    fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+                    pid = 14
+                };
+
+                for (uint i = 0; i < count; i++)
+                {
+                    IMMDevice dev;
+                    if (col.Item(i, out dev) != 0 || dev == null) continue;
+
+                    string id;
+                    dev.GetId(out id);
+                    string friendly = "Dispositivo de Áudio";
+
+                    IPropertyStore store;
+                    if (dev.OpenPropertyStore(0, out store) == 0 && store != null)
+                    {
+                        PROPVARIANT pv;
+                        if (store.GetValue(ref pkeyFriendly, out pv) == 0)
+                        {
+                            if (pv.vt == 31 && pv.pwszVal != IntPtr.Zero)
+                            {
+                                friendly = Marshal.PtrToStringUni(pv.pwszVal);
+                            }
+                            PropVariantClear(ref pv);
+                        }
+                    }
+
+                    list.Add(new AudioOutputDevice
+                    {
+                        Id = id,
+                        Name = friendly,
+                        IsDefault = string.Equals(id, defaultId, StringComparison.OrdinalIgnoreCase)
+                    });
+                }
+            }
+            catch { }
+            return list;
+        }
+
+        public static bool SetDefaultOutputDevice(string deviceId)
+        {
+            if (string.IsNullOrEmpty(deviceId)) return false;
+            try
+            {
+                IPolicyConfig policy = (IPolicyConfig)(new PolicyConfigClientComObject());
+                policy.SetDefaultEndpoint(deviceId, 0);
+                policy.SetDefaultEndpoint(deviceId, 1);
+                policy.SetDefaultEndpoint(deviceId, 2);
+                return true;
+            }
+            catch { return false; }
+        }
+    }
+
+    public static class BrightnessService
+    {
+        public static int GetBrightness()
+        {
+            try
+            {
+                using (System.Management.ManagementObjectSearcher searcher =
+                    new System.Management.ManagementObjectSearcher(@"root\WMI", "SELECT CurrentBrightness FROM WmiMonitorBrightness"))
+                {
+                    foreach (System.Management.ManagementObject obj in searcher.Get())
+                    {
+                        return Convert.ToInt32(obj["CurrentBrightness"]);
+                    }
+                }
+            }
+            catch { }
+            return -1;
+        }
+
+        public static void SetBrightness(int percent)
+        {
+            byte level = (byte)Math.Max(0, Math.Min(100, percent));
+            try
+            {
+                using (System.Management.ManagementObjectSearcher searcher =
+                    new System.Management.ManagementObjectSearcher(@"root\WMI", "SELECT * FROM WmiMonitorBrightnessMethods"))
+                {
+                    foreach (System.Management.ManagementObject obj in searcher.Get())
+                    {
+                        obj.InvokeMethod("WmiSetBrightness", new object[] { (uint)1, level });
+                    }
+                }
+            }
+            catch { }
+        }
+    }
+
+    public class WifiNetworkInfo
+    {
+        public string Ssid { get; set; }
+        public int SignalPercent { get; set; }
+        public bool IsSecured { get; set; }
+        public bool IsConnected { get; set; }
+        public bool HasProfile { get; set; }
+        public string ProfileName { get; set; }
+    }
+
+    public static class WifiService
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WLAN_INTERFACE_INFO
+        {
+            public Guid InterfaceGuid;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+            public string strInterfaceDescription;
+            public int isState;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DOT11_SSID
+        {
+            public uint uSSIDLength;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+            public byte[] ucSSID;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WLAN_AVAILABLE_NETWORK
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+            public string strProfileName;
+            public DOT11_SSID dot11Ssid;
+            public int dot11BssType;
+            public uint uNumberOfBssids;
+            public bool bNetworkConnectable;
+            public uint wlanNotConnectableReason;
+            public uint uNumberOfPhyTypes;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
+            public int[] dot11PhyTypes;
+            public bool bMorePhyTypes;
+            public uint wlanSignalQuality;
+            public bool bSecurityEnabled;
+            public int dot11DefaultAuthAlgorithm;
+            public int dot11DefaultCipherAlgorithm;
+            public uint dwFlags;
+            public uint dwReserved;
+        }
+
+        [DllImport("wlanapi.dll")]
+        private static extern uint WlanOpenHandle(uint dwClientVersion, IntPtr pReserved, out uint pdwNegotiatedVersion, out IntPtr phClientHandle);
+
+        [DllImport("wlanapi.dll")]
+        private static extern uint WlanCloseHandle(IntPtr hClientHandle, IntPtr pReserved);
+
+        [DllImport("wlanapi.dll")]
+        private static extern uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved, out IntPtr ppInterfaceList);
+
+        [DllImport("wlanapi.dll")]
+        private static extern uint WlanScan(IntPtr hClientHandle, ref Guid pInterfaceGuid, IntPtr pDot11Ssid, IntPtr pIeData, IntPtr pReserved);
+
+        [DllImport("wlanapi.dll")]
+        private static extern uint WlanGetAvailableNetworkList(IntPtr hClientHandle, ref Guid pInterfaceGuid, uint dwFlags, IntPtr pReserved, out IntPtr ppAvailableNetworkList);
+
+        [DllImport("wlanapi.dll")]
+        private static extern void WlanFreeMemory(IntPtr pMemory);
+
+        private static string RunNetsh(string args)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("netsh", args)
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (Process p = Process.Start(psi))
+                {
+                    string output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit(3000);
+                    return output;
+                }
+            }
+            catch { return ""; }
+        }
+
+        public static string GetConnectedSsid()
+        {
+            List<WifiNetworkInfo> nets = ScanNetworks(false);
+            foreach (WifiNetworkInfo n in nets)
+            {
+                if (n.IsConnected) return n.Ssid;
+            }
+            return "";
+        }
+
+        public static List<WifiNetworkInfo> ScanNetworks(bool triggerActiveScan)
+        {
+            Dictionary<string, WifiNetworkInfo> bySsid = new Dictionary<string, WifiNetworkInfo>(StringComparer.OrdinalIgnoreCase);
+            IntPtr hClient = IntPtr.Zero;
+            uint negVer;
+
+            if (WlanOpenHandle(2, IntPtr.Zero, out negVer, out hClient) != 0 || hClient == IntPtr.Zero)
+                return new List<WifiNetworkInfo>();
+
+            try
+            {
+                IntPtr pIfList;
+                if (WlanEnumInterfaces(hClient, IntPtr.Zero, out pIfList) != 0 || pIfList == IntPtr.Zero)
+                    return new List<WifiNetworkInfo>();
+
+                try
+                {
+                    int ifCount = Marshal.ReadInt32(pIfList, 0);
+                    long offset = 8; // dwNumberOfItems (4) + dwIndex (4)
+                    int ifStructSize = Marshal.SizeOf(typeof(WLAN_INTERFACE_INFO));
+
+                    for (int i = 0; i < ifCount; i++)
+                    {
+                        IntPtr pIf = new IntPtr(pIfList.ToInt64() + offset + (i * ifStructSize));
+                        WLAN_INTERFACE_INFO iface = (WLAN_INTERFACE_INFO)Marshal.PtrToStructure(pIf, typeof(WLAN_INTERFACE_INFO));
+
+                        if (triggerActiveScan)
+                        {
+                            WlanScan(hClient, ref iface.InterfaceGuid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+                            Thread.Sleep(700);
+                        }
+
+                        IntPtr pNetList;
+                        if (WlanGetAvailableNetworkList(hClient, ref iface.InterfaceGuid, 3 /* INCLUDE_ALL */, IntPtr.Zero, out pNetList) == 0 && pNetList != IntPtr.Zero)
+                        {
+                            try
+                            {
+                                int netCount = Marshal.ReadInt32(pNetList, 0);
+                                long netOffset = 8;
+                                int netSize = Marshal.SizeOf(typeof(WLAN_AVAILABLE_NETWORK));
+
+                                for (int j = 0; j < netCount; j++)
+                                {
+                                    IntPtr pNet = new IntPtr(pNetList.ToInt64() + netOffset + (j * netSize));
+                                    WLAN_AVAILABLE_NETWORK net = (WLAN_AVAILABLE_NETWORK)Marshal.PtrToStructure(pNet, typeof(WLAN_AVAILABLE_NETWORK));
+
+                                    if (net.dot11Ssid.uSSIDLength == 0) continue;
+                                    string ssid = Encoding.UTF8.GetString(net.dot11Ssid.ucSSID, 0, (int)net.dot11Ssid.uSSIDLength).Trim();
+                                    if (string.IsNullOrEmpty(ssid)) continue;
+
+                                    bool isConn = (net.dwFlags & 1) != 0;
+                                    bool hasProf = ((net.dwFlags & 2) != 0) || !string.IsNullOrEmpty(net.strProfileName);
+                                    int sig = (int)net.wlanSignalQuality;
+
+                                    WifiNetworkInfo existing;
+                                    if (bySsid.TryGetValue(ssid, out existing))
+                                    {
+                                        if (isConn) existing.IsConnected = true;
+                                        if (hasProf) { existing.HasProfile = true; existing.ProfileName = net.strProfileName; }
+                                        if (sig > existing.SignalPercent) existing.SignalPercent = sig;
+                                    }
+                                    else
+                                    {
+                                        bySsid[ssid] = new WifiNetworkInfo
+                                        {
+                                            Ssid = ssid,
+                                            SignalPercent = sig,
+                                            IsSecured = net.bSecurityEnabled,
+                                            IsConnected = isConn,
+                                            HasProfile = hasProf,
+                                            ProfileName = net.strProfileName ?? ""
+                                        };
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                WlanFreeMemory(pNetList);
+                            }
+                        }
+                    }
+                }
+                finally
+                {
+                    WlanFreeMemory(pIfList);
+                }
+            }
+            finally
+            {
+                WlanCloseHandle(hClient, IntPtr.Zero);
+            }
+
+            List<WifiNetworkInfo> result = new List<WifiNetworkInfo>(bySsid.Values);
+            result.Sort(delegate(WifiNetworkInfo a, WifiNetworkInfo b)
+            {
+                if (a.IsConnected != b.IsConnected) return a.IsConnected ? -1 : 1;
+                if (a.HasProfile != b.HasProfile) return a.HasProfile ? -1 : 1;
+                return b.SignalPercent.CompareTo(a.SignalPercent);
+            });
+            return result;
+        }
+
+        public static void ConnectSaved(string profileOrSsid)
+        {
+            RunNetsh("wlan connect name=\"" + profileOrSsid + "\"");
+        }
+
+        public static void Disconnect()
+        {
+            RunNetsh("wlan disconnect");
+        }
+
+        public static void ConnectWithPassword(string ssid, string password)
+        {
+            string safeSsid = SecurityElement.Escape(ssid);
+            string safePass = SecurityElement.Escape(password);
+            string xml = "<?xml version=\"1.0\"?>" +
+                "<WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">" +
+                "<name>" + safeSsid + "</name>" +
+                "<SSIDConfig><SSID><name>" + safeSsid + "</name></SSID></SSIDConfig>" +
+                "<connectionType>ESS</connectionType><connectionMode>auto</connectionMode>" +
+                "<MSM><security><authEncryption><authentication>WPA2PSK</authentication>" +
+                "<encryption>AES</encryption><useOneX>false</useOneX></authEncryption>" +
+                "<sharedKey><keyType>passPhrase</keyType><protected>false</protected>" +
+                "<keyMaterial>" + safePass + "</keyMaterial></sharedKey></security></MSM></WLANProfile>";
+
+            string tempFile = Path.Combine(Path.GetTempPath(), "mydock_wifi_" + Guid.NewGuid().ToString("N") + ".xml");
+            try
+            {
+                File.WriteAllText(tempFile, xml, Encoding.UTF8);
+                RunNetsh("wlan add profile filename=\"" + tempFile + "\" user=current");
+                RunNetsh("wlan connect name=\"" + ssid + "\"");
+            }
+            finally
+            {
+                try { if (File.Exists(tempFile)) File.Delete(tempFile); } catch { }
+            }
+        }
+    }
+
+    public class BluetoothDeviceInfo
+    {
+        public string Name { get; set; }
+        public ulong Address { get; set; }
+        public bool IsConnected { get; set; }
+        public bool IsPaired { get; set; }
+    }
+
+    public static class BluetoothService
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEMTIME
+        {
+            public ushort wYear, wMonth, wDayOfWeek, wDay, wHour, wMinute, wSecond, wMilliseconds;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct BLUETOOTH_DEVICE_INFO
+        {
+            public uint dwSize;
+            public ulong Address;
+            public uint ulClassofDevice;
+            [MarshalAs(UnmanagedType.Bool)] public bool fConnected;
+            [MarshalAs(UnmanagedType.Bool)] public bool fRemembered;
+            [MarshalAs(UnmanagedType.Bool)] public bool fAuthenticated;
+            public SYSTEMTIME stLastSeen;
+            public SYSTEMTIME stLastUsed;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)]
+            public string szName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BLUETOOTH_DEVICE_SEARCH_PARAMS
+        {
+            public uint dwSize;
+            [MarshalAs(UnmanagedType.Bool)] public bool fReturnAuthenticated;
+            [MarshalAs(UnmanagedType.Bool)] public bool fReturnRemembered;
+            [MarshalAs(UnmanagedType.Bool)] public bool fReturnUnknown;
+            [MarshalAs(UnmanagedType.Bool)] public bool fReturnConnected;
+            [MarshalAs(UnmanagedType.Bool)] public bool fIssueInquiry;
+            public byte cTimeoutMultiplier;
+            public IntPtr hRadio;
+        }
+
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        private static extern IntPtr BluetoothFindFirstDevice(ref BLUETOOTH_DEVICE_SEARCH_PARAMS pbtsp, ref BLUETOOTH_DEVICE_INFO pbtdi);
+
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool BluetoothFindNextDevice(IntPtr hFind, ref BLUETOOTH_DEVICE_INFO pbtdi);
+
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool BluetoothFindDeviceClose(IntPtr hFind);
+
+        [DllImport("BluetoothAPIs.dll", SetLastError = true)]
+        private static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
+
+        public static List<BluetoothDeviceInfo> GetDevices(bool scanNearby)
+        {
+            Dictionary<string, BluetoothDeviceInfo> byName = new Dictionary<string, BluetoothDeviceInfo>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Classic Bluetooth + optional live nearby inquiry scan
+            try
+            {
+                BLUETOOTH_DEVICE_SEARCH_PARAMS search = new BLUETOOTH_DEVICE_SEARCH_PARAMS
+                {
+                    dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_SEARCH_PARAMS)),
+                    fReturnAuthenticated = true,
+                    fReturnRemembered = true,
+                    fReturnConnected = true,
+                    fReturnUnknown = scanNearby,
+                    fIssueInquiry = scanNearby,
+                    cTimeoutMultiplier = scanNearby ? (byte)2 : (byte)0,
+                    hRadio = IntPtr.Zero
+                };
+
+                BLUETOOTH_DEVICE_INFO info = new BLUETOOTH_DEVICE_INFO
+                {
+                    dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO))
+                };
+
+                IntPtr hFind = BluetoothFindFirstDevice(ref search, ref info);
+                if (hFind != IntPtr.Zero)
+                {
+                    try
+                    {
+                        do
+                        {
+                            if (!string.IsNullOrEmpty(info.szName))
+                            {
+                                byName[info.szName] = new BluetoothDeviceInfo
+                                {
+                                    Name = info.szName,
+                                    Address = info.Address,
+                                    IsConnected = info.fConnected,
+                                    IsPaired = info.fAuthenticated || info.fRemembered
+                                };
+                            }
+                            info.dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+                        }
+                        while (BluetoothFindNextDevice(hFind, ref info));
+                    }
+                    finally
+                    {
+                        BluetoothFindDeviceClose(hFind);
+                    }
+                }
+            }
+            catch { }
+
+            // 2. WinRT Classic + BLE paired devices (modern headphones, mice, controllers)
+            AddWinRtBluetoothDevices(byName, BluetoothDevice.GetDeviceSelectorFromPairingState(true));
+            AddWinRtBluetoothDevices(byName, BluetoothLEDevice.GetDeviceSelectorFromPairingState(true));
+
+            List<BluetoothDeviceInfo> list = new List<BluetoothDeviceInfo>(byName.Values);
+            list.Sort(delegate(BluetoothDeviceInfo a, BluetoothDeviceInfo b)
+            {
+                if (a.IsConnected != b.IsConnected) return a.IsConnected ? -1 : 1;
+                if (a.IsPaired != b.IsPaired) return a.IsPaired ? -1 : 1;
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        private static void AddWinRtBluetoothDevices(Dictionary<string, BluetoothDeviceInfo> map, string aqsSelector)
+        {
+            try
+            {
+                string[] props = new string[] { "System.Devices.Aep.IsConnected" };
+                DeviceInformationCollection col = WinRtHelper.AwaitOp(
+                    DeviceInformation.FindAllAsync(aqsSelector, props), 1800);
+                if (col == null) return;
+
+                foreach (DeviceInformation d in col)
+                {
+                    if (string.IsNullOrEmpty(d.Name)) continue;
+                    bool isConn = false;
+                    object val;
+                    if (d.Properties != null && d.Properties.TryGetValue("System.Devices.Aep.IsConnected", out val) && val is bool)
+                    {
+                        isConn = (bool)val;
+                    }
+
+                    BluetoothDeviceInfo existing;
+                    if (map.TryGetValue(d.Name, out existing))
+                    {
+                        if (isConn) existing.IsConnected = true;
+                        existing.IsPaired = true;
+                    }
+                    else
+                    {
+                        map[d.Name] = new BluetoothDeviceInfo
+                        {
+                            Name = d.Name,
+                            Address = 0,
+                            IsConnected = isConn,
+                            IsPaired = true
+                        };
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static void ToggleAudioConnection(BluetoothDeviceInfo dev, bool connect)
+        {
+            if (dev.Address == 0)
+            {
+                try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); } catch { }
+                return;
+            }
+            try
+            {
+                BLUETOOTH_DEVICE_INFO info = new BLUETOOTH_DEVICE_INFO
+                {
+                    dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO)),
+                    Address = dev.Address,
+                    szName = dev.Name
+                };
+                uint flags = connect ? 1u : 0u;
+                Guid audioSink = new Guid("0000110B-0000-1000-8000-00805F9B34FB");
+                Guid handsFree = new Guid("0000111E-0000-1000-8000-00805F9B34FB");
+                BluetoothSetServiceState(IntPtr.Zero, ref info, ref audioSink, flags);
+                BluetoothSetServiceState(IntPtr.Zero, ref info, ref handsFree, flags);
+            }
+            catch { }
+        }
+    }
+
+    public class MediaPreviewInfo
+    {
+        public bool HasMedia { get; set; }
+        public string Title { get; set; }
+        public string Artist { get; set; }
+        public string AppName { get; set; }
+        public bool IsPlaying { get; set; }
+        public ImageSource Thumbnail { get; set; }
+    }
+
+    public static class MediaService
+    {
+        public static MediaPreviewInfo GetCurrentMedia()
+        {
+            MediaPreviewInfo result = new MediaPreviewInfo { HasMedia = false };
+            try
+            {
+                GlobalSystemMediaTransportControlsSessionManager mgr =
+                    WinRtHelper.AwaitOp(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 1200);
+                if (mgr == null) return result;
+
+                GlobalSystemMediaTransportControlsSession session = mgr.GetCurrentSession();
+                if (session == null) return result;
+
+                GlobalSystemMediaTransportControlsSessionPlaybackInfo pb = session.GetPlaybackInfo();
+                if (pb != null)
+                {
+                    result.IsPlaying = pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                }
+
+                string appId = session.SourceAppUserModelId ?? "";
+                if (appId.IndexOf("firefox", StringComparison.OrdinalIgnoreCase) >= 0) result.AppName = "Firefox";
+                else if (appId.IndexOf("chrome", StringComparison.OrdinalIgnoreCase) >= 0) result.AppName = "Chrome";
+                else if (appId.IndexOf("msedge", StringComparison.OrdinalIgnoreCase) >= 0) result.AppName = "Edge";
+                else if (appId.IndexOf("spotify", StringComparison.OrdinalIgnoreCase) >= 0) result.AppName = "Spotify";
+                else result.AppName = Path.GetFileNameWithoutExtension(appId);
+
+                GlobalSystemMediaTransportControlsSessionMediaProperties props =
+                    WinRtHelper.AwaitOp(session.TryGetMediaPropertiesAsync(), 1200);
+                if (props != null)
+                {
+                    result.Title = props.Title ?? "";
+                    result.Artist = !string.IsNullOrEmpty(props.Artist) ? props.Artist : (props.Subtitle ?? result.AppName);
+                    result.HasMedia = !string.IsNullOrEmpty(result.Title);
+
+                    if (props.Thumbnail != null)
+                    {
+                        try
+                        {
+                            using (IRandomAccessStreamWithContentType ras = WinRtHelper.AwaitOp(props.Thumbnail.OpenReadAsync(), 1000))
+                            {
+                                if (ras != null && ras.Size > 0 && ras.Size < 10 * 1024 * 1024)
+                                {
+                                    uint size = (uint)ras.Size;
+                                    using (DataReader reader = new DataReader(ras.GetInputStreamAt(0)))
+                                    {
+                                        WinRtHelper.AwaitOp(reader.LoadAsync(size), 1000);
+                                        byte[] bytes = new byte[size];
+                                        reader.ReadBytes(bytes);
+                                        using (MemoryStream ms = new MemoryStream(bytes))
+                                        {
+                                            BitmapImage bmp = new BitmapImage();
+                                            bmp.BeginInit();
+                                            bmp.CacheOption = BitmapCacheOption.OnLoad;
+                                            bmp.StreamSource = ms;
+                                            bmp.EndInit();
+                                            bmp.Freeze();
+                                            result.Thumbnail = bmp;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return result;
+        }
+
+        public static void TogglePlayPause()
+        {
+            try
+            {
+                GlobalSystemMediaTransportControlsSessionManager mgr =
+                    WinRtHelper.AwaitOp(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 800);
+                if (mgr != null)
+                {
+                    GlobalSystemMediaTransportControlsSession s = mgr.GetCurrentSession();
+                    if (s != null) { WinRtHelper.AwaitOp(s.TryTogglePlayPauseAsync(), 500); return; }
+                }
+            }
+            catch { }
+            Win32Interop.SendMediaKey(Win32Interop.VK_MEDIA_PLAY_PAUSE);
+        }
+
+        public static void NextTrack()
+        {
+            try
+            {
+                GlobalSystemMediaTransportControlsSessionManager mgr =
+                    WinRtHelper.AwaitOp(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 800);
+                if (mgr != null)
+                {
+                    GlobalSystemMediaTransportControlsSession s = mgr.GetCurrentSession();
+                    if (s != null) { WinRtHelper.AwaitOp(s.TrySkipNextAsync(), 500); return; }
+                }
+            }
+            catch { }
+            Win32Interop.SendMediaKey(Win32Interop.VK_MEDIA_NEXT_TRACK);
+        }
+
+        public static void PreviousTrack()
+        {
+            try
+            {
+                GlobalSystemMediaTransportControlsSessionManager mgr =
+                    WinRtHelper.AwaitOp(GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 800);
+                if (mgr != null)
+                {
+                    GlobalSystemMediaTransportControlsSession s = mgr.GetCurrentSession();
+                    if (s != null) { WinRtHelper.AwaitOp(s.TrySkipPreviousAsync(), 500); return; }
+                }
+            }
+            catch { }
+            Win32Interop.SendMediaKey(Win32Interop.VK_MEDIA_PREV_TRACK);
+        }
+    }
+
+    public class InstalledAppInfo
+    {
+        public string Name { get; set; }
+        public string ShortcutPath { get; set; }
+        public string TargetPath { get; set; }
+        public string Arguments { get; set; }
+    }
+
+    public static class InstalledAppsService
+    {
+        private static List<InstalledAppInfo> _cachedApps = null;
+        private static readonly object _lock = new object();
+
+        public static List<InstalledAppInfo> GetInstalledApps(bool forceRefresh)
+        {
+            lock (_lock)
+            {
+                if (!forceRefresh && _cachedApps != null)
+                    return _cachedApps;
+
+                Dictionary<string, InstalledAppInfo> byName = new Dictionary<string, InstalledAppInfo>(StringComparer.OrdinalIgnoreCase);
+
+                string[] roots = new string[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu), "Programs"),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs")
+                };
+
+                foreach (string root in roots)
+                {
+                    ScanFolder(root, byName);
+                }
+
+                List<InstalledAppInfo> list = new List<InstalledAppInfo>(byName.Values);
+                list.Sort(delegate(InstalledAppInfo a, InstalledAppInfo b)
+                {
+                    return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+                });
+                _cachedApps = list;
+                return _cachedApps;
+            }
+        }
+
+        private static void ScanFolder(string dir, Dictionary<string, InstalledAppInfo> map)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+
+            try
+            {
+                foreach (string file in Directory.GetFiles(dir, "*.lnk"))
+                {
+                    string name = Path.GetFileNameWithoutExtension(file);
+                    if (string.IsNullOrEmpty(name)) continue;
+
+                    string lower = name.ToLowerInvariant();
+                    if (lower.Contains("uninstall") || lower.Contains("desinstalar") ||
+                        lower.Contains("readme") || lower.Contains("help") ||
+                        lower.Contains("manual") || lower.Contains("website"))
+                        continue;
+
+                    if (!map.ContainsKey(name))
+                    {
+                        string target, args, resolvedName;
+                        IconExtractor.ResolveShortcut(file, out target, out args, out resolvedName);
+                        map[name] = new InstalledAppInfo
+                        {
+                            Name = name,
+                            ShortcutPath = file,
+                            TargetPath = !string.IsNullOrEmpty(target) ? target : file,
+                            Arguments = args ?? ""
+                        };
+                    }
+                }
+
+                foreach (string sub in Directory.GetDirectories(dir))
+                {
+                    ScanFolder(sub, map);
+                }
+            }
+            catch { }
+        }
+    }
+
+    public class TrayAppInfo
+    {
+        public string Name { get; set; }
+        public string ExecutablePath { get; set; }
+        public int ProcessId { get; set; }
+        public IntPtr MainWindowHandle { get; set; }
+    }
+
+    public static class TrayAppsService
+    {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+
+        private static bool HasEmbeddedIcon(string exePath)
+        {
+            try
+            {
+                return ExtractIconEx(exePath, -1, null, null, 0) > 0;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static readonly HashSet<string> IgnoredExeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "MyDock.exe", "explorer.exe", "svchost.exe", "conhost.exe", "csrss.exe", "winlogon.exe",
+            "dwm.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe", "RuntimeBroker.exe",
+            "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe",
+            "SearchIndexer.exe", "TextInputHost.exe", "LockApp.exe", "ShellHost.exe",
+            "ApplicationFrameHost.exe", "backgroundTaskHost.exe", "dllhost.exe",
+            "fontdrvhost.exe", "WmiPrvSE.exe", "spoolsv.exe", "MsMpEng.exe",
+            "msedgewebview2.exe", "WebViewHost.exe", "WidgetService.exe", "Widgets.exe",
+            "PhoneExperienceHost.exe", "SystemSettings.exe", "UserOOBEBroker.exe",
+            "smartscreen.exe", "audiodg.exe", "compattelrunner.exe", "MoUsoCoreWorker.exe",
+            "WindowsTerminal.exe", "OpenConsole.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
+            "crashpad_handler.exe", "steamwebhelper.exe", "firefox.exe", "chrome.exe", "msedge.exe",
+            "brave.exe", "opera.exe", "Code.exe", "nvcontainer.exe", "NVIDIA Overlay.exe"
+        };
+
+        private static readonly HashSet<string> AllowedSystemTrayExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "SecurityHealthSystray.exe",
+            "OneDrive.exe"
+        };
+
+        public static List<TrayAppInfo> GetBackgroundTrayApps()
+        {
+            Dictionary<string, TrayAppInfo> byKey = new Dictionary<string, TrayAppInfo>(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int mySession = Process.GetCurrentProcess().SessionId;
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+            try
+            {
+                Process[] procs = Process.GetProcesses();
+                foreach (Process p in procs)
+                {
+                    try
+                    {
+                        if (p.SessionId != mySession) continue;
+
+                        string path = Win32Interop.GetProcessPath((uint)p.Id);
+                        if (string.IsNullOrEmpty(path)) continue;
+
+                        string exeName = Path.GetFileName(path);
+                        if (string.IsNullOrEmpty(exeName)) continue;
+
+                        bool isAllowedSystem = AllowedSystemTrayExes.Contains(exeName);
+                        if (!isAllowedSystem)
+                        {
+                            if (IgnoredExeNames.Contains(exeName)) continue;
+                            if (path.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
+
+                            // Skip apps that already have a visible normal window on the desktop/Dock
+                            if (p.MainWindowHandle != IntPtr.Zero && Win32Interop.IsWindowVisible(p.MainWindowHandle))
+                                continue;
+
+                            string lower = exeName.ToLowerInvariant();
+                            if (lower.Contains("helper") || lower.Contains("crash") ||
+                                lower.Contains("updater") || lower.Contains("broker") ||
+                                lower.Contains("service") || lower.Contains("daemon") ||
+                                lower.Contains("agent") || lower.Contains("server") ||
+                                lower.Contains("worker") || lower.Contains("host") ||
+                                lower.Contains("node.exe") || lower.Contains("python"))
+                                continue;
+                        }
+
+                        // Skip headless/background binaries that have NO embedded icon (prevents generic blank icons)
+                        if (!HasEmbeddedIcon(path)) continue;
+
+                        string friendly = Path.GetFileNameWithoutExtension(path);
+                        try
+                        {
+                            FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(path);
+                            if (!string.IsNullOrEmpty(fvi.ProductName) && fvi.ProductName.Length <= 32)
+                                friendly = fvi.ProductName.Trim();
+                            else if (!string.IsNullOrEmpty(fvi.FileDescription) && fvi.FileDescription.Length <= 32)
+                                friendly = fvi.FileDescription.Trim();
+                        }
+                        catch { }
+
+                        if (string.Equals(exeName, "SecurityHealthSystray.exe", StringComparison.OrdinalIgnoreCase))
+                            friendly = "Segurança do Windows";
+
+                        // Deduplicate by friendly name AND by install folder (prevents duplicate suite icons)
+                        string dir = Path.GetDirectoryName(path) ?? "";
+                        if (byKey.ContainsKey(friendly)) continue;
+                        if (!isAllowedSystem && !string.IsNullOrEmpty(dir) && seenDirs.Contains(dir)) continue;
+
+                        seenDirs.Add(dir);
+                        byKey[friendly] = new TrayAppInfo
+                        {
+                            Name = friendly,
+                            ExecutablePath = path,
+                            ProcessId = p.Id,
+                            MainWindowHandle = p.MainWindowHandle
+                        };
+                    }
+                    catch { }
+                    finally
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+
+            List<TrayAppInfo> list = new List<TrayAppInfo>(byKey.Values);
+            list.Sort(delegate(TrayAppInfo a, TrayAppInfo b)
+            {
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+    }
+}

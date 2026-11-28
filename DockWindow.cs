@@ -1,0 +1,774 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+using System.Windows.Shapes;
+using System.Windows.Threading;
+
+namespace MyDock
+{
+    public class DockEntry
+    {
+        public string Name { get; set; }
+        public string ExecutablePath { get; set; }
+        public string Arguments { get; set; }
+        public bool IsPinned { get; set; }
+        public int PinnedIndex { get; set; }
+        public List<IntPtr> Windows { get; set; }
+        public ImageSource Icon { get; set; }
+
+        // UI & animation state
+        public Grid Container { get; set; }
+        public Image IconImage { get; set; }
+        public Ellipse RunningDot { get; set; }
+        public double CurrentScale { get; set; }
+        public double TargetScale { get; set; }
+        public double BounceOffset { get; set; }
+
+        public DockEntry()
+        {
+            Windows = new List<IntPtr>();
+            CurrentScale = 1.0;
+            TargetScale = 1.0;
+            PinnedIndex = -1;
+        }
+    }
+
+    public class DockWindow : Window
+    {
+        private readonly DockConfig _config;
+        private readonly List<DockEntry> _entries = new List<DockEntry>();
+        private readonly DispatcherTimer _refreshTimer;
+        private readonly StackPanel _itemsPanel;
+        private readonly Border _dockBorder;
+        private readonly Border _tooltipBorder;
+        private readonly TextBlock _tooltipText;
+        private readonly Canvas _overlayCanvas;
+        private readonly Grid _rootGrid;
+        private readonly TranslateTransform _hideTransform;
+
+        private IntPtr _hwnd = IntPtr.Zero;
+        private string _lastSignature = "";
+        private bool _isMouseOverDock = false;
+        private double _hideProgress = 0.0; // 0 = visible, 1 = hidden
+        private double _targetHideProgress = 0.0;
+        private bool _hiddenForFullscreen = false;
+        private SettingsWindow _settingsWindow = null;
+        private TopBarWindow _topBar = null;
+
+        public DockConfig Config { get { return _config; } }
+
+        public void AttachTopBar(TopBarWindow topBar)
+        {
+            _topBar = topBar;
+            if (_topBar != null)
+            {
+                _topBar.ApplyTheme();
+                _topBar.SetEnabled(_config.ShowTopBar);
+            }
+        }
+
+        public DockWindow(DockConfig config)
+        {
+            _config = config;
+
+            Title = "MyDock";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            AllowDrop = true;
+
+            // Generous transparent canvas above the dock so magnified icons & tooltips never clip
+            Width = SystemParameters.PrimaryScreenWidth;
+            Height = 200;
+            Left = 0;
+
+            _hideTransform = new TranslateTransform(0, 0);
+
+            _rootGrid = new Grid();
+            _rootGrid.Background = Brushes.Transparent;
+            _rootGrid.RenderTransform = _hideTransform;
+
+            // Floating tooltip above hovered icon
+            _overlayCanvas = new Canvas();
+            _overlayCanvas.IsHitTestVisible = false;
+
+            _tooltipText = new TextBlock();
+            _tooltipText.Foreground = Brushes.White;
+            _tooltipText.FontFamily = new FontFamily("Segoe UI Semibold");
+            _tooltipText.FontSize = 12;
+
+            _tooltipBorder = new Border();
+            _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(225, 28, 28, 32));
+            _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
+            _tooltipBorder.BorderThickness = new Thickness(1);
+            _tooltipBorder.CornerRadius = new CornerRadius(7);
+            _tooltipBorder.Padding = new Thickness(10, 4, 10, 4);
+            _tooltipBorder.Child = _tooltipText;
+            _tooltipBorder.Visibility = Visibility.Collapsed;
+            _tooltipBorder.Effect = new DropShadowEffect
+            {
+                Color = Colors.Black,
+                BlurRadius = 10,
+                ShadowDepth = 2,
+                Opacity = 0.45
+            };
+            _overlayCanvas.Children.Add(_tooltipBorder);
+
+            // Main frosted-glass dock pill
+            _itemsPanel = new StackPanel();
+            _itemsPanel.Orientation = Orientation.Horizontal;
+            _itemsPanel.VerticalAlignment = VerticalAlignment.Bottom;
+            _itemsPanel.HorizontalAlignment = HorizontalAlignment.Center;
+
+            _dockBorder = new Border();
+            _dockBorder.HorizontalAlignment = HorizontalAlignment.Center;
+            _dockBorder.VerticalAlignment = VerticalAlignment.Bottom;
+            _dockBorder.CornerRadius = new CornerRadius(20);
+            _dockBorder.BorderThickness = new Thickness(1.2);
+            _dockBorder.Padding = new Thickness(12, 8, 12, 6);
+            _dockBorder.Child = _itemsPanel;
+            _dockBorder.Effect = new DropShadowEffect
+            {
+                Color = Colors.Black,
+                BlurRadius = 24,
+                ShadowDepth = 6,
+                Opacity = 0.55
+            };
+
+            _dockBorder.MouseEnter += delegate { _isMouseOverDock = true; };
+            _dockBorder.MouseLeave += delegate
+            {
+                _isMouseOverDock = false;
+                _tooltipBorder.Visibility = Visibility.Collapsed;
+            };
+
+            // Right-click on empty dock area
+            _dockBorder.ContextMenu = BuildDockContextMenu();
+
+            _rootGrid.Children.Add(_dockBorder);
+            _rootGrid.Children.Add(_overlayCanvas);
+            Content = _rootGrid;
+
+            // Drag & drop support to pin apps
+            DragOver += OnDockDragOver;
+            Drop += OnDockDrop;
+
+            SourceInitialized += OnSourceInitialized;
+            Loaded += OnLoaded;
+            Closed += OnWindowClosed;
+
+            // Refresh open windows every 500ms, enforce taskbar hiding, and auto-hide on fullscreen
+            _refreshTimer = new DispatcherTimer();
+            _refreshTimer.Interval = TimeSpan.FromMilliseconds(500);
+            _refreshTimer.Tick += delegate
+            {
+                if (_config.HideWindowsTaskbar)
+                {
+                    Win32Interop.EnsureTaskbarHidden();
+                }
+
+                IntPtr topHwnd = _topBar != null ? _topBar.Hwnd : IntPtr.Zero;
+                bool isFs = Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd);
+                if (isFs != _hiddenForFullscreen)
+                {
+                    _hiddenForFullscreen = isFs;
+                    if (_topBar != null) _topBar.SetFullscreenHidden(isFs);
+                    if (isFs)
+                    {
+                        if (IsVisible) Hide();
+                    }
+                    else
+                    {
+                        if (!IsVisible) Show();
+                    }
+                }
+
+                if (!isFs)
+                {
+                    RefreshDockItems(false);
+                }
+            };
+
+            ApplyConfig();
+        }
+
+        private void OnSourceInitialized(object sender, EventArgs e)
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            Win32Interop.HideFromAltTab(_hwnd);
+        }
+
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            PositionWindow();
+            RefreshDockItems(true);
+            _refreshTimer.Start();
+            CompositionTarget.Rendering += OnRenderFrame;
+        }
+
+        private void OnWindowClosed(object sender, EventArgs e)
+        {
+            CompositionTarget.Rendering -= OnRenderFrame;
+            _refreshTimer.Stop();
+            if (_config.HideWindowsTaskbar)
+            {
+                Win32Interop.SetTaskbarVisibility(true);
+            }
+        }
+
+        public void PositionWindow()
+        {
+            Width = SystemParameters.PrimaryScreenWidth;
+            double screenBottom = _config.HideWindowsTaskbar
+                ? SystemParameters.PrimaryScreenHeight
+                : SystemParameters.WorkArea.Bottom;
+            Top = screenBottom - Height;
+            Left = 0;
+            _dockBorder.Margin = new Thickness(0, 0, 0, _config.BottomMargin);
+        }
+
+        public void ApplyConfig()
+        {
+            byte alpha = (byte)Math.Max(30, Math.Min(250, (int)(_config.BackgroundOpacity * 255)));
+
+            if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
+            {
+                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 242, 244, 248));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(235, 245, 245, 248));
+                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(60, 0, 0, 0));
+                _tooltipText.Foreground = new SolidColorBrush(Color.FromRgb(25, 25, 30));
+            }
+            else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
+            {
+                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 12, 16, 28));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, 110, 160, 255));
+                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(230, 14, 20, 36));
+                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, 110, 160, 255));
+                _tooltipText.Foreground = Brushes.White;
+            }
+            else
+            {
+                // Default Dark Glass
+                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 24, 24, 28));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
+                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(225, 28, 28, 32));
+                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
+                _tooltipText.Foreground = Brushes.White;
+            }
+
+            Win32Interop.SetTaskbarVisibility(!_config.HideWindowsTaskbar);
+            if (_topBar != null)
+            {
+                _topBar.ApplyTheme();
+                _topBar.SetEnabled(_config.ShowTopBar);
+            }
+            DockConfig.ApplyStartupSetting(_config.StartWithWindows);
+            PositionWindow();
+            RefreshDockItems(true);
+        }
+
+        public void OpenSettings()
+        {
+            if (_settingsWindow != null && _settingsWindow.IsLoaded)
+            {
+                _settingsWindow.Activate();
+                return;
+            }
+            _settingsWindow = new SettingsWindow(_config, this);
+            _settingsWindow.Show();
+            _settingsWindow.Activate();
+        }
+
+        public void RefreshDockItems(bool forceRebuild)
+        {
+            List<RunningWindowInfo> openWindows = _config.ShowRunningApps
+                ? WindowTracker.GetOpenWindows(_hwnd)
+                : new List<RunningWindowInfo>();
+
+            // Map running windows by executable path
+            Dictionary<string, List<RunningWindowInfo>> runningByPath =
+                new Dictionary<string, List<RunningWindowInfo>>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (RunningWindowInfo w in openWindows)
+            {
+                string key = w.ExecutablePath ?? w.Title;
+                List<RunningWindowInfo> list;
+                if (!runningByPath.TryGetValue(key, out list))
+                {
+                    list = new List<RunningWindowInfo>();
+                    runningByPath[key] = list;
+                }
+                list.Add(w);
+            }
+
+            // Build merged list: pinned first, then unpinned running apps
+            List<DockEntry> nextEntries = new List<DockEntry>();
+            HashSet<string> matchedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            for (int i = 0; i < _config.PinnedApps.Count; i++)
+            {
+                PinnedApp pin = _config.PinnedApps[i];
+                DockEntry entry = new DockEntry
+                {
+                    Name = pin.Name,
+                    ExecutablePath = pin.ExecutablePath,
+                    Arguments = pin.Arguments,
+                    IsPinned = true,
+                    PinnedIndex = i
+                };
+
+                List<RunningWindowInfo> wins;
+                if (!string.IsNullOrEmpty(pin.ExecutablePath) && runningByPath.TryGetValue(pin.ExecutablePath, out wins))
+                {
+                    foreach (RunningWindowInfo rw in wins)
+                    {
+                        entry.Windows.Add(rw.Hwnd);
+                    }
+                    matchedPaths.Add(pin.ExecutablePath);
+                }
+
+                nextEntries.Add(entry);
+            }
+
+            bool hasUnpinnedRunning = false;
+            if (_config.ShowRunningApps)
+            {
+                foreach (KeyValuePair<string, List<RunningWindowInfo>> kvp in runningByPath)
+                {
+                    if (matchedPaths.Contains(kvp.Key))
+                        continue;
+
+                    RunningWindowInfo first = kvp.Value[0];
+                    DockEntry entry = new DockEntry
+                    {
+                        Name = first.AppName,
+                        ExecutablePath = first.ExecutablePath,
+                        Arguments = "",
+                        IsPinned = false,
+                        PinnedIndex = -1
+                    };
+                    foreach (RunningWindowInfo rw in kvp.Value)
+                    {
+                        entry.Windows.Add(rw.Hwnd);
+                    }
+                    nextEntries.Add(entry);
+                    hasUnpinnedRunning = true;
+                }
+            }
+
+            // Build quick signature to avoid unnecessary UI rebuilds
+            System.Text.StringBuilder sig = new System.Text.StringBuilder();
+            foreach (DockEntry e in nextEntries)
+            {
+                sig.Append(e.ExecutablePath).Append('|')
+                   .Append(e.IsPinned ? 'P' : 'R').Append('|')
+                   .Append(e.Windows.Count > 0 ? '1' : '0').Append(';');
+            }
+            string newSig = sig.ToString();
+
+            if (!forceRebuild && newSig == _lastSignature)
+            {
+                // Still update window handles in place so clicking focuses latest window
+                for (int i = 0; i < _entries.Count && i < nextEntries.Count; i++)
+                {
+                    _entries[i].Windows = nextEntries[i].Windows;
+                }
+                return;
+            }
+
+            _lastSignature = newSig;
+            _entries.Clear();
+            _itemsPanel.Children.Clear();
+
+            bool separatorAdded = false;
+            bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+
+            foreach (DockEntry entry in nextEntries)
+            {
+                if (!entry.IsPinned && !separatorAdded && _config.PinnedApps.Count > 0 && hasUnpinnedRunning)
+                {
+                    Border sep = new Border();
+                    sep.Width = 1.5;
+                    sep.Height = _config.IconSize * 0.72;
+                    sep.Margin = new Thickness(8, 0, 8, 8);
+                    sep.CornerRadius = new CornerRadius(1);
+                    sep.VerticalAlignment = VerticalAlignment.Bottom;
+                    sep.Background = new SolidColorBrush(isLight
+                        ? Color.FromArgb(65, 0, 0, 0)
+                        : Color.FromArgb(75, 255, 255, 255));
+                    _itemsPanel.Children.Add(sep);
+                    separatorAdded = true;
+                }
+
+                IntPtr fallbackHwnd = entry.Windows.Count > 0 ? entry.Windows[0] : IntPtr.Zero;
+                entry.Icon = IconExtractor.GetIconForPath(entry.ExecutablePath, fallbackHwnd);
+
+                BuildEntryVisual(entry, isLight);
+                _entries.Add(entry);
+                _itemsPanel.Children.Add(entry.Container);
+            }
+        }
+
+        private void BuildEntryVisual(DockEntry entry, bool isLight)
+        {
+            Grid container = new Grid();
+            container.Margin = new Thickness(5, 0, 5, 0);
+            container.VerticalAlignment = VerticalAlignment.Bottom;
+            container.Cursor = Cursors.Hand;
+            container.Background = Brushes.Transparent;
+
+            StackPanel sp = new StackPanel();
+            sp.Orientation = Orientation.Vertical;
+            sp.HorizontalAlignment = HorizontalAlignment.Center;
+            sp.VerticalAlignment = VerticalAlignment.Bottom;
+
+            Image img = new Image();
+            img.Source = entry.Icon;
+            img.Width = _config.IconSize;
+            img.Height = _config.IconSize;
+            img.Stretch = Stretch.Uniform;
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+            Ellipse dot = new Ellipse();
+            dot.Width = 5;
+            dot.Height = 5;
+            dot.Margin = new Thickness(0, 4, 0, 0);
+            dot.HorizontalAlignment = HorizontalAlignment.Center;
+            dot.Fill = new SolidColorBrush(isLight
+                ? Color.FromRgb(40, 40, 46)
+                : Color.FromRgb(235, 240, 255));
+            dot.Opacity = entry.Windows.Count > 0 ? 0.95 : 0.0;
+
+            sp.Children.Add(img);
+            sp.Children.Add(dot);
+            container.Children.Add(sp);
+
+            entry.Container = container;
+            entry.IconImage = img;
+            entry.RunningDot = dot;
+
+            container.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                ActivateOrLaunch(entry, false);
+            };
+
+            container.MouseDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ChangedButton == MouseButton.Middle)
+                {
+                    e.Handled = true;
+                    ActivateOrLaunch(entry, true);
+                }
+            };
+
+            container.ContextMenu = BuildItemContextMenu(entry);
+        }
+
+        private void ActivateOrLaunch(DockEntry entry, bool forceNewInstance)
+        {
+            entry.BounceOffset = -10.0;
+
+            if (!forceNewInstance && entry.Windows.Count > 0)
+            {
+                Win32Interop.FocusOrToggleWindow(entry.Windows[0]);
+                return;
+            }
+
+            if (string.IsNullOrEmpty(entry.ExecutablePath))
+                return;
+
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = entry.ExecutablePath;
+                if (!string.IsNullOrEmpty(entry.Arguments))
+                    psi.Arguments = entry.Arguments;
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Não foi possível abrir " + entry.Name + ":\n" + ex.Message,
+                    "MyDock", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+
+        private ContextMenu BuildItemContextMenu(DockEntry entry)
+        {
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem openItem = new MenuItem();
+            openItem.Header = entry.Windows.Count > 0 ? "Nova janela" : "Abrir";
+            openItem.Click += delegate { ActivateOrLaunch(entry, true); };
+            menu.Items.Add(openItem);
+
+            if (entry.Windows.Count > 0)
+            {
+                MenuItem closeItem = new MenuItem();
+                closeItem.Header = "Fechar aplicativo";
+                closeItem.Click += delegate
+                {
+                    foreach (IntPtr h in entry.Windows)
+                    {
+                        Win32Interop.PostMessage(h, Win32Interop.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    }
+                };
+                menu.Items.Add(closeItem);
+            }
+
+            menu.Items.Add(new Separator());
+
+            if (entry.IsPinned)
+            {
+                if (entry.PinnedIndex > 0)
+                {
+                    MenuItem moveLeft = new MenuItem { Header = "Mover para a esquerda" };
+                    moveLeft.Click += delegate { MovePinned(entry.PinnedIndex, -1); };
+                    menu.Items.Add(moveLeft);
+                }
+                if (entry.PinnedIndex < _config.PinnedApps.Count - 1)
+                {
+                    MenuItem moveRight = new MenuItem { Header = "Mover para a direita" };
+                    moveRight.Click += delegate { MovePinned(entry.PinnedIndex, 1); };
+                    menu.Items.Add(moveRight);
+                }
+
+                MenuItem unpin = new MenuItem { Header = "Desafixar da Dock" };
+                unpin.Click += delegate
+                {
+                    if (entry.PinnedIndex >= 0 && entry.PinnedIndex < _config.PinnedApps.Count)
+                    {
+                        _config.PinnedApps.RemoveAt(entry.PinnedIndex);
+                        _config.Save();
+                        RefreshDockItems(true);
+                    }
+                };
+                menu.Items.Add(unpin);
+            }
+            else
+            {
+                MenuItem pin = new MenuItem { Header = "Fixar na Dock" };
+                pin.Click += delegate
+                {
+                    _config.PinnedApps.Add(new PinnedApp(entry.Name, entry.ExecutablePath, entry.Arguments));
+                    _config.Save();
+                    RefreshDockItems(true);
+                };
+                menu.Items.Add(pin);
+            }
+
+            menu.Items.Add(new Separator());
+
+            MenuItem settings = new MenuItem { Header = "Configurações..." };
+            settings.Click += delegate { OpenSettings(); };
+            menu.Items.Add(settings);
+
+            MenuItem quit = new MenuItem { Header = "Sair do MyDock" };
+            quit.Click += delegate { Application.Current.Shutdown(); };
+            menu.Items.Add(quit);
+
+            return menu;
+        }
+
+        private ContextMenu BuildDockContextMenu()
+        {
+            ContextMenu menu = new ContextMenu();
+
+            MenuItem settings = new MenuItem { Header = "Configurações..." };
+            settings.Click += delegate { OpenSettings(); };
+            menu.Items.Add(settings);
+
+            MenuItem quit = new MenuItem { Header = "Sair do MyDock" };
+            quit.Click += delegate { Application.Current.Shutdown(); };
+            menu.Items.Add(quit);
+
+            return menu;
+        }
+
+        private void MovePinned(int index, int delta)
+        {
+            int target = index + delta;
+            if (index < 0 || index >= _config.PinnedApps.Count || target < 0 || target >= _config.PinnedApps.Count)
+                return;
+
+            PinnedApp temp = _config.PinnedApps[index];
+            _config.PinnedApps[index] = _config.PinnedApps[target];
+            _config.PinnedApps[target] = temp;
+            _config.Save();
+            RefreshDockItems(true);
+        }
+
+        private void OnDockDragOver(object sender, DragEventArgs e)
+        {
+            if (e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                e.Effects = DragDropEffects.Link;
+            }
+            else
+            {
+                e.Effects = DragDropEffects.None;
+            }
+            e.Handled = true;
+        }
+
+        private void OnDockDrop(object sender, DragEventArgs e)
+        {
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+                return;
+
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files == null) return;
+
+            bool changed = false;
+            foreach (string file in files)
+            {
+                string target;
+                string args;
+                string name;
+                IconExtractor.ResolveShortcut(file, out target, out args, out name);
+
+                if (!string.IsNullOrEmpty(target))
+                {
+                    _config.PinnedApps.Add(new PinnedApp(name, target, args));
+                    changed = true;
+                }
+            }
+
+            if (changed)
+            {
+                _config.Save();
+                RefreshDockItems(true);
+            }
+        }
+
+        private void OnRenderFrame(object sender, EventArgs e)
+        {
+            // 1. Auto-hide logic using global cursor position
+            Win32Interop.POINT cursor;
+            Win32Interop.GetCursorPos(out cursor);
+
+            if (_config.AutoHide)
+            {
+                double screenH = SystemParameters.PrimaryScreenHeight;
+                bool nearBottom = cursor.Y >= screenH - 6;
+                if (_isMouseOverDock || nearBottom)
+                {
+                    _targetHideProgress = 0.0;
+                }
+                else
+                {
+                    _targetHideProgress = 1.0;
+                }
+            }
+            else
+            {
+                _targetHideProgress = 0.0;
+            }
+
+            _hideProgress += (_targetHideProgress - _hideProgress) * 0.18;
+            if (Math.Abs(_hideProgress - _targetHideProgress) < 0.002)
+                _hideProgress = _targetHideProgress;
+
+            double hideDistance = _config.IconSize + _config.BottomMargin + 36;
+            _hideTransform.Y = _hideProgress * hideDistance;
+
+            // 2. macOS Gaussian magnification + smooth lerp
+            Point mouseInWindow = new Point(-9999, -9999);
+            if (_isMouseOverDock && _hideProgress < 0.25)
+            {
+                mouseInWindow = Mouse.GetPosition(_rootGrid);
+            }
+
+            double maxScale = Math.Max(1.0, _config.MagnificationScale);
+            double influenceRadius = _config.IconSize * 2.4;
+            DockEntry hoveredEntry = null;
+            double closestDist = double.MaxValue;
+
+            foreach (DockEntry entry in _entries)
+            {
+                if (entry.Container == null || entry.IconImage == null)
+                    continue;
+
+                double targetScale = 1.0;
+                if (_isMouseOverDock && _hideProgress < 0.25)
+                {
+                    try
+                    {
+                        Point center = entry.Container.TranslatePoint(
+                            new Point(entry.Container.ActualWidth / 2.0, entry.Container.ActualHeight / 2.0),
+                            _rootGrid);
+                        double dist = Math.Abs(mouseInWindow.X - center.X);
+
+                        if (dist < closestDist && dist < (_config.IconSize * entry.CurrentScale * 0.6))
+                        {
+                            closestDist = dist;
+                            hoveredEntry = entry;
+                        }
+
+                        if (dist < influenceRadius && maxScale > 1.0)
+                        {
+                            double factor = Math.Cos((dist / influenceRadius) * (Math.PI / 2.0));
+                            targetScale = 1.0 + (maxScale - 1.0) * factor * factor;
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+
+                entry.TargetScale = targetScale;
+                entry.CurrentScale += (entry.TargetScale - entry.CurrentScale) * 0.22;
+                if (Math.Abs(entry.CurrentScale - entry.TargetScale) < 0.002)
+                    entry.CurrentScale = entry.TargetScale;
+
+                // Click bounce decay
+                entry.BounceOffset *= 0.80;
+                if (Math.Abs(entry.BounceOffset) < 0.2)
+                    entry.BounceOffset = 0.0;
+
+                double scaledSize = _config.IconSize * entry.CurrentScale;
+                entry.IconImage.Width = scaledSize;
+                entry.IconImage.Height = scaledSize;
+                entry.IconImage.Margin = new Thickness(0, 0, 0, -entry.BounceOffset);
+            }
+
+            // 3. Position floating tooltip above hovered icon
+            if (hoveredEntry != null && hoveredEntry.Container != null)
+            {
+                _tooltipText.Text = hoveredEntry.Name;
+                _tooltipBorder.Visibility = Visibility.Visible;
+                _tooltipBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+
+                try
+                {
+                    Point topCenter = hoveredEntry.IconImage.TranslatePoint(
+                        new Point(hoveredEntry.IconImage.ActualWidth / 2.0, 0),
+                        _overlayCanvas);
+                    double left = topCenter.X - (_tooltipBorder.DesiredSize.Width / 2.0);
+                    double top = topCenter.Y - _tooltipBorder.DesiredSize.Height - 10;
+                    Canvas.SetLeft(_tooltipBorder, left);
+                    Canvas.SetTop(_tooltipBorder, Math.Max(4, top));
+                }
+                catch
+                {
+                }
+            }
+            else
+            {
+                _tooltipBorder.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
+}

@@ -1,0 +1,346 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+
+namespace MyDock
+{
+    public static class Win32Interop
+    {
+        public const int GWL_EXSTYLE = -20;
+        public const int GWL_STYLE = -16;
+        public const int WS_EX_TOOLWINDOW = 0x00000080;
+        public const int WS_EX_APPWINDOW = 0x00040000;
+        public const int WS_EX_NOACTIVATE = 0x08000000;
+        public const int SW_HIDE = 0;
+        public const int SW_SHOWNORMAL = 1;
+        public const int SW_SHOWMINIMIZED = 2;
+        public const int SW_SHOW = 5;
+        public const int SW_MINIMIZE = 6;
+        public const int SW_RESTORE = 9;
+        public const uint WM_CLOSE = 0x0010;
+        public const uint WM_GETICON = 0x007F;
+        public const int ICON_SMALL = 0;
+        public const int ICON_BIG = 1;
+        public const int ICON_SMALL2 = 2;
+        public const int GCL_HICON = -14;
+        public const int GCL_HICONSM = -34;
+        public const int DWMWA_CLOAKED = 14;
+        public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowTextLength(IntPtr hWnd);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
+
+        [DllImport("user32.dll")]
+        public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll")]
+        public static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessageTimeout(
+            IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam,
+            uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+
+        [DllImport("user32.dll", EntryPoint = "GetClassLongPtr")]
+        private static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "GetClassLong")]
+        private static extern uint GetClassLong32(IntPtr hWnd, int nIndex);
+
+        public static IntPtr GetClassLongPtr(IntPtr hWnd, int nIndex)
+        {
+            if (IntPtr.Size == 8)
+                return GetClassLongPtr64(hWnd, nIndex);
+            return new IntPtr(GetClassLong32(hWnd, nIndex));
+        }
+
+        [DllImport("user32.dll")]
+        public static extern bool GetCursorPos(out POINT lpPoint);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern IntPtr FindWindowEx(IntPtr parentHandle, IntPtr childAfter, string className, string windowTitle);
+
+        [DllImport("dwmapi.dll")]
+        public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern IntPtr OpenProcess(uint processAccess, bool bInheritHandle, uint processId);
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern bool QueryFullProcessImageName(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref int lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool DestroyIcon(IntPtr hIcon);
+
+        [DllImport("user32.dll")]
+        private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
+        private const byte VK_LWIN = 0x5B;
+        public const byte VK_MEDIA_NEXT_TRACK = 0xB0;
+        public const byte VK_MEDIA_PREV_TRACK = 0xB1;
+        public const byte VK_MEDIA_PLAY_PAUSE = 0xB3;
+        public const byte VK_VOLUME_MUTE = 0xAD;
+        private const uint KEYEVENTF_KEYUP = 0x0002;
+
+        public static void SendMediaKey(byte vk)
+        {
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        // AppBar API so maximized windows start cleanly below the TopBar
+        public const int ABM_NEW = 0x00000000;
+        public const int ABM_REMOVE = 0x00000001;
+        public const int ABM_QUERYPOS = 0x00000002;
+        public const int ABM_SETPOS = 0x00000003;
+        public const int ABE_TOP = 1;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct APPBARDATA
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public uint uCallbackMessage;
+            public uint uEdge;
+            public RECT rc;
+            public int lParam;
+        }
+
+        [DllImport("shell32.dll", CallingConvention = CallingConvention.StdCall)]
+        public static extern uint SHAppBarMessage(uint dwMessage, ref APPBARDATA pData);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint RegisterWindowMessage(string lpString);
+
+        public static void SendWinKey()
+        {
+            keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static void SendWinCombo(byte vk)
+        {
+            keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, 0, UIntPtr.Zero);
+            keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+            keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static string GetForegroundAppName(IntPtr ignoreHwnd1, IntPtr ignoreHwnd2)
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == ignoreHwnd1 || fg == ignoreHwnd2)
+                return null;
+
+            uint pid;
+            GetWindowThreadProcessId(fg, out pid);
+            string path = GetProcessPath(pid);
+            if (!string.IsNullOrEmpty(path))
+            {
+                string name = System.IO.Path.GetFileNameWithoutExtension(path);
+                if (string.Equals(name, "ShellHost", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "ShellExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "StartMenuExperienceHost", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "SearchHost", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(name, "MyDock", StringComparison.OrdinalIgnoreCase))
+                {
+                    return null;
+                }
+                if (!string.Equals(name, "ApplicationFrameHost", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, "explorer", StringComparison.OrdinalIgnoreCase))
+                {
+                    return char.ToUpper(name[0]) + name.Substring(1);
+                }
+            }
+
+            int len = GetWindowTextLength(fg);
+            if (len > 0)
+            {
+                StringBuilder sb = new StringBuilder(len + 1);
+                GetWindowText(fg, sb, sb.Capacity);
+                string title = sb.ToString().Trim();
+                if (title.Length > 28) title = title.Substring(0, 28) + "...";
+                return title;
+            }
+            return "Área de Trabalho";
+        }
+
+        public static void EnsureTaskbarHidden()
+        {
+            IntPtr primary = FindWindow("Shell_TrayWnd", null);
+            if (primary != IntPtr.Zero && IsWindowVisible(primary))
+            {
+                ShowWindow(primary, SW_HIDE);
+            }
+
+            IntPtr secondary = IntPtr.Zero;
+            while ((secondary = FindWindowEx(IntPtr.Zero, secondary, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            {
+                if (IsWindowVisible(secondary))
+                {
+                    ShowWindow(secondary, SW_HIDE);
+                }
+            }
+        }
+
+        public static bool IsForegroundFullscreen(IntPtr ignoreHwnd1, IntPtr ignoreHwnd2)
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero || fg == ignoreHwnd1 || fg == ignoreHwnd2)
+                return false;
+
+            StringBuilder cls = new StringBuilder(128);
+            GetClassName(fg, cls, cls.Capacity);
+            string c = cls.ToString();
+            if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd")
+                return false;
+
+            RECT r;
+            if (!GetWindowRect(fg, out r))
+                return false;
+
+            System.Drawing.Rectangle bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+            return r.Left <= bounds.Left + 2 &&
+                   r.Top <= bounds.Top + 2 &&
+                   r.Right >= bounds.Right - 2 &&
+                   r.Bottom >= bounds.Bottom - 2;
+        }
+
+        public static string GetProcessPath(uint processId)
+        {
+            IntPtr hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (hProcess == IntPtr.Zero)
+                return null;
+
+            try
+            {
+                StringBuilder sb = new StringBuilder(1024);
+                int size = sb.Capacity;
+                if (QueryFullProcessImageName(hProcess, 0, sb, ref size))
+                {
+                    return sb.ToString();
+                }
+            }
+            finally
+            {
+                CloseHandle(hProcess);
+            }
+            return null;
+        }
+
+        public static bool IsWindowCloaked(IntPtr hWnd)
+        {
+            int cloaked = 0;
+            int hr = DwmGetWindowAttribute(hWnd, DWMWA_CLOAKED, out cloaked, sizeof(int));
+            return hr == 0 && cloaked != 0;
+        }
+
+        public static void HideFromAltTab(IntPtr hWnd)
+        {
+            int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_TOOLWINDOW;
+            exStyle &= ~WS_EX_APPWINDOW;
+            SetWindowLong(hWnd, GWL_EXSTYLE, exStyle);
+        }
+
+        public static void SetTaskbarVisibility(bool visible)
+        {
+            int cmd = visible ? SW_SHOW : SW_HIDE;
+            IntPtr primary = FindWindow("Shell_TrayWnd", null);
+            if (primary != IntPtr.Zero)
+            {
+                ShowWindow(primary, cmd);
+            }
+
+            IntPtr secondary = IntPtr.Zero;
+            while ((secondary = FindWindowEx(IntPtr.Zero, secondary, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero)
+            {
+                ShowWindow(secondary, cmd);
+            }
+        }
+
+        public static void FocusOrToggleWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return;
+
+            IntPtr fg = GetForegroundWindow();
+            if (fg == hWnd && !IsIconic(hWnd))
+            {
+                ShowWindow(hWnd, SW_MINIMIZE);
+            }
+            else
+            {
+                if (IsIconic(hWnd))
+                {
+                    ShowWindow(hWnd, SW_RESTORE);
+                }
+                SetForegroundWindow(hWnd);
+            }
+        }
+    }
+}

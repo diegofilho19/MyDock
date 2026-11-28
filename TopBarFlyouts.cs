@@ -1,0 +1,2326 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.NetworkInformation;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Effects;
+
+namespace MyDock
+{
+    public static class VectorIcons
+    {
+        public static UIElement CreatePathIcon(string data, double size, Brush strokeOrFill, bool isStroke)
+        {
+            System.Windows.Shapes.Path p = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(data),
+                Width = size,
+                Height = size,
+                Stretch = Stretch.Uniform,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            if (isStroke)
+            {
+                p.Stroke = strokeOrFill;
+                p.StrokeThickness = 1.6;
+                p.StrokeStartLineCap = PenLineCap.Round;
+                p.StrokeEndLineCap = PenLineCap.Round;
+                p.StrokeLineJoin = PenLineJoin.Round;
+            }
+            else
+            {
+                p.Fill = strokeOrFill;
+            }
+            return p;
+        }
+
+        public static UIElement CreateLogoIcon(Brush brush)
+        {
+            return CreatePathIcon("M4,4 H10 V10 H4 Z M14,4 H20 V10 H14 Z M4,14 H10 V20 H4 Z M14,14 H20 V20 H14 Z", 13, brush, false);
+        }
+
+        public static UIElement CreateSearchIcon(Brush brush)
+        {
+            return CreatePathIcon("M11,3 A8,8 0 1,0 11,19 A8,8 0 1,0 11,3 M17,17 L22,22", 13, brush, true);
+        }
+
+        public static UIElement CreateAppGridIcon(Brush brush)
+        {
+            return CreatePathIcon(
+                "M3,3 H7 V7 H3 Z M10,3 H14 V7 H10 Z M17,3 H21 V7 H17 Z " +
+                "M3,10 H7 V14 H3 Z M10,10 H14 V14 H10 Z M17,10 H21 V14 H17 Z " +
+                "M3,17 H7 V21 H3 Z M10,17 H14 V21 H10 Z M17,17 H21 V21 H17 Z",
+                13, brush, false);
+        }
+
+        public static UIElement CreateChevronDownIcon(Brush brush)
+        {
+            return CreatePathIcon("M5,9 L12,16 L19,9", 12, brush, true);
+        }
+
+        public static UIElement CreateSunIcon(Brush brush)
+        {
+            return CreatePathIcon(
+                "M12,7 A5,5 0 1,0 12,17 A5,5 0 1,0 12,7 M12,2 V4 M12,20 V22 M2,12 H4 M20,12 H22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M19.1,4.9 L17.7,6.3 M6.3,17.7 L4.9,19.1",
+                15, brush, true);
+        }
+
+        public static void ApplyModernScrollBar(FrameworkElement target, bool isLight)
+        {
+            try
+            {
+                string thumbNormal = isLight ? "#55000000" : "#55FFFFFF";
+                string thumbHover = isLight ? "#88000000" : "#99FFFFFF";
+
+                string xaml =
+                    "<Style xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation' " +
+                    "       xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml' " +
+                    "       TargetType='{x:Type ScrollBar}'>" +
+                    "  <Setter Property='Width' Value='6'/>" +
+                    "  <Setter Property='MinWidth' Value='6'/>" +
+                    "  <Setter Property='Background' Value='Transparent'/>" +
+                    "  <Setter Property='Margin' Value='4,2,0,2'/>" +
+                    "  <Setter Property='Template'>" +
+                    "    <Setter.Value>" +
+                    "      <ControlTemplate TargetType='{x:Type ScrollBar}'>" +
+                    "        <Grid Background='Transparent'>" +
+                    "          <Track x:Name='PART_Track' IsDirectionReversed='True'>" +
+                    "            <Track.DecreaseRepeatButton>" +
+                    "              <RepeatButton Command='ScrollBar.PageUpCommand' Opacity='0' Focusable='False'/>" +
+                    "            </Track.DecreaseRepeatButton>" +
+                    "            <Track.IncreaseRepeatButton>" +
+                    "              <RepeatButton Command='ScrollBar.PageDownCommand' Opacity='0' Focusable='False'/>" +
+                    "            </Track.IncreaseRepeatButton>" +
+                    "            <Track.Thumb>" +
+                    "              <Thumb>" +
+                    "                <Thumb.Template>" +
+                    "                  <ControlTemplate TargetType='{x:Type Thumb}'>" +
+                    "                    <Border x:Name='thumbBd' Background='" + thumbNormal + "' CornerRadius='3'/>" +
+                    "                    <ControlTemplate.Triggers>" +
+                    "                      <Trigger Property='IsMouseOver' Value='True'>" +
+                    "                        <Setter TargetName='thumbBd' Property='Background' Value='" + thumbHover + "'/>" +
+                    "                      </Trigger>" +
+                    "                    </ControlTemplate.Triggers>" +
+                    "                  </ControlTemplate>" +
+                    "                </Thumb.Template>" +
+                    "              </Thumb>" +
+                    "            </Track.Thumb>" +
+                    "          </Track>" +
+                    "        </Grid>" +
+                    "      </ControlTemplate>" +
+                    "    </Setter.Value>" +
+                    "  </Setter>" +
+                    "</Style>";
+
+                Style style = (Style)System.Windows.Markup.XamlReader.Parse(xaml);
+                target.Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = style;
+            }
+            catch { }
+        }
+
+        public static UIElement CreateWifiIcon(Brush brush, bool online)
+        {
+            if (online)
+            {
+                return CreatePathIcon("M2,8.5 C6.5,4 13.5,4 18,8.5 M5,11.8 C7.8,9 12.2,9 15,11.8 M8,15 C9.1,13.9 10.9,13.9 12,15 M10,18 A0.8,0.8 0 1,1 10.01,18", 15, brush, true);
+            }
+            return CreatePathIcon("M2,8.5 C6.5,4 13.5,4 18,8.5 M3,3 L17,17", 15, brush, true);
+        }
+
+        public static UIElement CreateVolumeIcon(Brush brush, bool muted)
+        {
+            if (muted)
+            {
+                return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,9 L21,15 M21,9 L16,15", 15, brush, true);
+            }
+            return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,8.5 C17.8,10.3 17.8,13.7 16,15.5 M18.8,6 C21.8,9.2 21.8,14.8 18.8,18", 15, brush, true);
+        }
+
+        public static UIElement CreateBatteryIcon(Brush brush, int percent, bool charging)
+        {
+            Grid g = new Grid { Width = 22, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+
+            Border body = new Border
+            {
+                Width = 19,
+                Height = 11,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                CornerRadius = new CornerRadius(2.5),
+                BorderBrush = brush,
+                BorderThickness = new Thickness(1.3),
+                Padding = new Thickness(1.2)
+            };
+
+            double fillRatio = Math.Max(0.08, Math.Min(1.0, percent / 100.0));
+            Brush fillBrush = charging
+                ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
+                : (percent <= 20 ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : brush);
+
+            Border fill = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = Math.Max(2, 14.0 * fillRatio),
+                CornerRadius = new CornerRadius(1),
+                Background = fillBrush
+            };
+            body.Child = fill;
+
+            Border cap = new Border
+            {
+                Width = 2,
+                Height = 5,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                CornerRadius = new CornerRadius(0, 1, 1, 0),
+                Background = brush
+            };
+
+            g.Children.Add(body);
+            g.Children.Add(cap);
+            return g;
+        }
+    }
+
+    public class CalendarPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        public CalendarPopupWindow(DockConfig config, double centerX, double topY)
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 300;
+            SizeToContent = SizeToContent.Height;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(242, 246, 248, 252))
+                : new SolidColorBrush(Color.FromArgb(240, 26, 28, 34));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(60, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
+            Brush fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 30)) : Brushes.White;
+            Brush subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+
+            Border card = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 20, ShadowDepth = 5, Opacity = 0.45 }
+            };
+
+            StackPanel sp = new StackPanel();
+            DateTime now = DateTime.Now;
+            CultureInfo pt = new CultureInfo("pt-BR");
+
+            TextBlock timeLbl = new TextBlock
+            {
+                Text = now.ToString("HH:mm", pt),
+                FontFamily = new FontFamily("Segoe UI Light"),
+                FontSize = 36,
+                Foreground = fgBrush,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            string fullDate = now.ToString("dddd, dd 'de' MMMM 'de' yyyy", pt);
+            TextBlock dateLbl = new TextBlock
+            {
+                Text = char.ToUpper(fullDate[0]) + fullDate.Substring(1),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 12.5,
+                Foreground = subBrush,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+
+            sp.Children.Add(timeLbl);
+            sp.Children.Add(dateLbl);
+            sp.Children.Add(BuildMonthGrid(now, fgBrush, subBrush));
+
+            card.Child = sp;
+            Content = card;
+
+            Loaded += delegate
+            {
+                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, centerX - ActualWidth / 2.0));
+                Top = topY + 4;
+                Activate();
+            };
+
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private UIElement BuildMonthGrid(DateTime now, Brush fg, Brush sub)
+        {
+            Grid grid = new Grid();
+            for (int c = 0; c < 7; c++)
+                grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            string[] days = new string[] { "D", "S", "T", "Q", "Q", "S", "S" };
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(24) });
+            for (int c = 0; c < 7; c++)
+            {
+                TextBlock h = new TextBlock
+                {
+                    Text = days[c],
+                    FontSize = 11,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = sub,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetRow(h, 0);
+                Grid.SetColumn(h, c);
+                grid.Children.Add(h);
+            }
+
+            DateTime first = new DateTime(now.Year, now.Month, 1);
+            int startCol = (int)first.DayOfWeek;
+            int daysInMonth = DateTime.DaysInMonth(now.Year, now.Month);
+            int row = 1;
+            int col = startCol;
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+
+            for (int d = 1; d <= daysInMonth; d++)
+            {
+                bool isToday = (d == now.Day);
+                Border cell = new Border
+                {
+                    Width = 26,
+                    Height = 26,
+                    CornerRadius = new CornerRadius(13),
+                    Background = isToday ? new SolidColorBrush(Color.FromRgb(56, 130, 246)) : Brushes.Transparent,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                TextBlock num = new TextBlock
+                {
+                    Text = d.ToString(),
+                    FontSize = 12,
+                    FontWeight = isToday ? FontWeights.Bold : FontWeights.Normal,
+                    Foreground = isToday ? Brushes.White : fg,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                cell.Child = num;
+
+                Grid.SetRow(cell, row);
+                Grid.SetColumn(cell, col);
+                grid.Children.Add(cell);
+
+                col++;
+                if (col == 7 && d < daysInMonth)
+                {
+                    col = 0;
+                    row++;
+                    grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(28) });
+                }
+            }
+
+            return grid;
+        }
+    }
+
+    public class ControlCenterPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        private readonly DockConfig _config;
+        private readonly DockWindow _dock;
+        private readonly Brush _cardBrush;
+        private readonly Brush _hoverBrush;
+        private readonly Brush _fgBrush;
+        private readonly Brush _subBrush;
+        private readonly Brush _accentBrush;
+
+        private readonly Border _wifiTile;
+        private readonly ContentControl _wifiIconWrap;
+        private readonly TextBlock _wifiTitle;
+        private readonly TextBlock _wifiSubtitle;
+        private readonly Border _wifiDrawer;
+        private readonly StackPanel _wifiListPanel;
+        private bool _wifiOn = true;
+
+        private readonly Border _btTile;
+        private readonly ContentControl _btIconWrap;
+        private readonly TextBlock _btTitle;
+        private readonly TextBlock _btSubtitle;
+        private readonly Border _btDrawer;
+        private readonly StackPanel _btListPanel;
+        private bool _btOn = true;
+
+        private readonly Border _audioDrawer;
+        private readonly StackPanel _audioListPanel;
+        private readonly TextBlock _audioDeviceLabel;
+        private readonly Slider _volSlider;
+        private readonly TextBlock _volPctText;
+        private readonly Button _muteBtn;
+
+        private readonly Image _mediaThumb;
+        private readonly Border _mediaThumbPlaceholder;
+        private readonly TextBlock _mediaTitle;
+        private readonly TextBlock _mediaArtist;
+        private readonly Button _playPauseBtn;
+        private bool _mediaIsPlaying = false;
+
+        public ControlCenterPopupWindow(DockConfig config, DockWindow dock, double rightX, double topY)
+        {
+            _config = config;
+            _dock = dock;
+
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 356;
+            MaxHeight = SystemParameters.PrimaryScreenHeight - 80;
+            SizeToContent = SizeToContent.Height;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
+                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
+            _cardBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
+                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
+            _hoverBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(30, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+            _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
+
+            Border shell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+
+            ScrollViewer scroller = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+
+            StackPanel root = new StackPanel();
+
+            // 1. ROW: Split Wi-Fi & Bluetooth tiles (left = toggle ON/OFF, right chevron = expand full list)
+            Grid topTiles = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            topTiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            topTiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            topTiles.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _wifiTile = CreateSplitRadioTile(
+                "Wi-Fi", "Verificando...",
+                out _wifiIconWrap, out _wifiTitle, out _wifiSubtitle,
+                delegate { ToggleWifiRadio(); },
+                delegate { ToggleDrawer(_wifiDrawer, delegate { LoadWifiAsync(true); }); });
+            Grid.SetColumn(_wifiTile, 0);
+            topTiles.Children.Add(_wifiTile);
+
+            _btTile = CreateSplitRadioTile(
+                "Bluetooth", "Verificando...",
+                out _btIconWrap, out _btTitle, out _btSubtitle,
+                delegate { ToggleBluetoothRadio(); },
+                delegate { ToggleDrawer(_btDrawer, delegate { LoadBluetoothAsync(false); }); });
+            Grid.SetColumn(_btTile, 2);
+            topTiles.Children.Add(_btTile);
+
+            root.Children.Add(topTiles);
+
+            // Expandable Wi-Fi drawer
+            _wifiListPanel = new StackPanel();
+            _wifiDrawer = CreateDrawerContainer("Redes Wi-Fi disponíveis", _wifiListPanel, "Buscar redes", delegate { LoadWifiAsync(true); }, "Configurações de Wi-Fi", "ms-settings:network-wifi");
+            root.Children.Add(_wifiDrawer);
+
+            // Expandable Bluetooth drawer
+            _btListPanel = new StackPanel();
+            _btDrawer = CreateDrawerContainer("Dispositivos Bluetooth", _btListPanel, "Buscar próximos", delegate { LoadBluetoothAsync(true); }, "+ Parear novo dispositivo", "ms-settings:bluetooth");
+            root.Children.Add(_btDrawer);
+
+            // 1.5 ROW: Screen Brightness Card (slider + mouse wheel)
+            int curBrightness = BrightnessService.GetBrightness();
+            if (curBrightness >= 0)
+            {
+                Border brightCard = new Border
+                {
+                    Background = _cardBrush,
+                    CornerRadius = new CornerRadius(12),
+                    Padding = new Thickness(12, 10, 12, 10),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                StackPanel brightStack = new StackPanel();
+                DockPanel brightHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                TextBlock brightTitle = new TextBlock
+                {
+                    Text = "Brilho",
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = _fgBrush
+                };
+                TextBlock brightPctText = new TextBlock
+                {
+                    Text = curBrightness + "%",
+                    FontSize = 12,
+                    Foreground = _subBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right
+                };
+                DockPanel.SetDock(brightPctText, Dock.Right);
+                brightHeader.Children.Add(brightPctText);
+                brightHeader.Children.Add(brightTitle);
+                brightStack.Children.Add(brightHeader);
+
+                DockPanel brightRow = new DockPanel();
+                Border sunIconWrap = new Border
+                {
+                    Padding = new Thickness(4),
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Child = VectorIcons.CreateSunIcon(_fgBrush)
+                };
+                Slider brightSlider = new Slider
+                {
+                    Minimum = 0,
+                    Maximum = 100,
+                    Value = curBrightness,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                brightSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+                {
+                    int val = (int)Math.Round(e.NewValue);
+                    brightPctText.Text = val + "%";
+                    ThreadPool.QueueUserWorkItem(delegate { BrightnessService.SetBrightness(val); });
+                };
+
+                DockPanel.SetDock(sunIconWrap, Dock.Left);
+                brightRow.Children.Add(sunIconWrap);
+                brightRow.Children.Add(brightSlider);
+                brightStack.Children.Add(brightRow);
+
+                brightCard.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
+                {
+                    e.Handled = true;
+                    double delta = e.Delta > 0 ? 5.0 : -5.0;
+                    brightSlider.Value = Math.Max(0.0, Math.Min(100.0, brightSlider.Value + delta));
+                };
+
+                brightCard.Child = brightStack;
+                root.Children.Add(brightCard);
+            }
+
+            // 2. ROW: Sound Card (Volume slider + Output Device switcher)
+            Border volCard = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            StackPanel volStack = new StackPanel();
+            DockPanel volHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            float curVol = AudioDeviceService.GetVolume();
+            bool curMute = AudioDeviceService.GetMute();
+
+            StackPanel volTitleCol = new StackPanel { Cursor = Cursors.Hand };
+            volTitleCol.Children.Add(new TextBlock
+            {
+                Text = "Som",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush
+            });
+            _audioDeviceLabel = new TextBlock
+            {
+                Text = "Carregando saída de áudio... ▾",
+                FontSize = 11,
+                Foreground = _subBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 225
+            };
+            volTitleCol.Children.Add(_audioDeviceLabel);
+            volTitleCol.MouseLeftButtonUp += delegate { ToggleDrawer(_audioDrawer, LoadAudioDevices); };
+
+            _volPctText = new TextBlock
+            {
+                Text = curMute ? "Mudo" : (Math.Round(curVol * 100) + "%"),
+                FontSize = 12,
+                Foreground = _subBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            DockPanel.SetDock(_volPctText, Dock.Right);
+            volHeader.Children.Add(_volPctText);
+            volHeader.Children.Add(volTitleCol);
+            volStack.Children.Add(volHeader);
+
+            DockPanel volRow = new DockPanel();
+            _muteBtn = new Button
+            {
+                Content = VectorIcons.CreateVolumeIcon(_fgBrush, curMute),
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                Padding = new Thickness(4),
+                Margin = new Thickness(0, 0, 8, 0),
+                ToolTip = "Silenciar / Ativar som"
+            };
+            _volSlider = new Slider
+            {
+                Minimum = 0,
+                Maximum = 100,
+                Value = Math.Round(curVol * 100),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _muteBtn.Click += delegate
+            {
+                bool nextMute = !AudioDeviceService.GetMute();
+                AudioDeviceService.SetMute(nextMute);
+                _muteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, nextMute);
+                _volPctText.Text = nextMute ? "Mudo" : (Math.Round(_volSlider.Value) + "%");
+            };
+
+            _volSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+            {
+                AudioDeviceService.SetMute(false);
+                AudioDeviceService.SetVolume((float)(e.NewValue / 100.0));
+                _muteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, false);
+                _volPctText.Text = Math.Round(e.NewValue) + "%";
+            };
+
+            DockPanel.SetDock(_muteBtn, Dock.Left);
+            volRow.Children.Add(_muteBtn);
+            volRow.Children.Add(_volSlider);
+            volStack.Children.Add(volRow);
+
+            // Expandable audio output list inside the Sound card
+            _audioListPanel = new StackPanel();
+            _audioDrawer = new Border
+            {
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 10, 0, 0),
+                Padding = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(35, 180, 190, 210)),
+                Child = _audioListPanel
+            };
+            volStack.Children.Add(_audioDrawer);
+
+            volCard.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
+            {
+                e.Handled = true;
+                double delta = e.Delta > 0 ? 4.0 : -4.0;
+                double nextVal = Math.Max(0.0, Math.Min(100.0, _volSlider.Value + delta));
+                _volSlider.Value = nextVal;
+            };
+
+            volCard.Child = volStack;
+            root.Children.Add(volCard);
+
+            // 3. ROW: Rich Media Preview Card
+            Border mediaCard = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel mediaLayout = new DockPanel();
+
+            // Thumbnail preview (left)
+            _mediaThumb = new Image { Width = 44, Height = 44, Stretch = Stretch.UniformToFill };
+            _mediaThumbPlaceholder = new Border
+            {
+                Width = 44,
+                Height = 44,
+                CornerRadius = new CornerRadius(8),
+                ClipToBounds = true,
+                Background = new SolidColorBrush(Color.FromArgb(45, 120, 140, 180)),
+                Margin = new Thickness(0, 0, 10, 0),
+                Child = VectorIcons.CreatePathIcon("M9,18 V5 L21,3 V16 M9,18 A3,3 0 1,1 3,18 A3,3 0 1,1 9,18 M21,16 A3,3 0 1,1 15,16 A3,3 0 1,1 21,16", 18, _subBrush, true)
+            };
+            DockPanel.SetDock(_mediaThumbPlaceholder, Dock.Left);
+
+            // Controls (right)
+            StackPanel mediaBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            mediaBtns.Children.Add(CreateSmallIconBtn("M19,5 L9,12 L19,19 Z M5,5 H7 V19 H5 Z", _fgBrush, "Anterior", delegate
+            {
+                ThreadPool.QueueUserWorkItem(delegate { MediaService.PreviousTrack(); Thread.Sleep(250); LoadMediaAsync(); });
+            }));
+            _playPauseBtn = CreateSmallIconBtn("M6,4 L18,12 L6,20 Z", _fgBrush, "Reproduzir / Pausar", delegate
+            {
+                ThreadPool.QueueUserWorkItem(delegate { MediaService.TogglePlayPause(); Thread.Sleep(200); LoadMediaAsync(); });
+            });
+            mediaBtns.Children.Add(_playPauseBtn);
+            mediaBtns.Children.Add(CreateSmallIconBtn("M5,5 L15,12 L5,19 Z M17,5 H19 V19 H17 Z", _fgBrush, "Próxima", delegate
+            {
+                ThreadPool.QueueUserWorkItem(delegate { MediaService.NextTrack(); Thread.Sleep(250); LoadMediaAsync(); });
+            }));
+            DockPanel.SetDock(mediaBtns, Dock.Right);
+
+            // Title & artist (center)
+            StackPanel mediaText = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            _mediaTitle = new TextBlock
+            {
+                Text = "Nenhuma mídia ativa",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _mediaArtist = new TextBlock
+            {
+                Text = "Reproduza áudio ou vídeo",
+                FontSize = 11,
+                Foreground = _subBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            mediaText.Children.Add(_mediaTitle);
+            mediaText.Children.Add(_mediaArtist);
+
+            mediaLayout.Children.Add(_mediaThumbPlaceholder);
+            mediaLayout.Children.Add(mediaBtns);
+            mediaLayout.Children.Add(mediaText);
+            mediaCard.Child = mediaLayout;
+            root.Children.Add(mediaCard);
+
+            // 4. ROW: Battery (if laptop)
+            System.Windows.Forms.PowerStatus power = System.Windows.Forms.SystemInformation.PowerStatus;
+            bool hasBattery = (power.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) == 0;
+            if (hasBattery)
+            {
+                int pct = (int)Math.Round(power.BatteryLifePercent * 100);
+                bool charging = power.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
+                string statusStr = charging ? "Conectado (carregando)" : "Na bateria";
+                if (!charging && power.BatteryLifeRemaining > 0)
+                {
+                    TimeSpan ts = TimeSpan.FromSeconds(power.BatteryLifeRemaining);
+                    statusStr = string.Format("{0}h {1}min restantes", (int)ts.TotalHours, ts.Minutes);
+                }
+
+                TextBlock batSubUnused;
+                Border batCard = CreateActionTile(
+                    VectorIcons.CreateBatteryIcon(_fgBrush, pct, charging),
+                    "Bateria — " + pct + "%",
+                    statusStr,
+                    _cardBrush, _fgBrush, _subBrush,
+                    out batSubUnused,
+                    delegate { OpenUri("ms-settings:powersleep"); Close(); });
+                batCard.Margin = new Thickness(0, 0, 0, 10);
+                root.Children.Add(batCard);
+            }
+
+            // 5. Footer buttons
+            Grid footer = new Grid();
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            Button myDockBtn = CreateFooterBtn("Config. MyDock", _cardBrush, _fgBrush, delegate { Close(); _dock.OpenSettings(); });
+            Button winCfgBtn = CreateFooterBtn("Config. Windows", _cardBrush, _fgBrush, delegate { Close(); OpenUri("ms-settings:"); });
+            Grid.SetColumn(myDockBtn, 0);
+            Grid.SetColumn(winCfgBtn, 2);
+            footer.Children.Add(myDockBtn);
+            footer.Children.Add(winCfgBtn);
+            root.Children.Add(footer);
+
+            scroller.Content = root;
+            shell.Child = scroller;
+            Content = shell;
+
+            Loaded += delegate
+            {
+                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, rightX - ActualWidth));
+                Top = topY + 4;
+                Activate();
+                LoadInitialHeaderInfo();
+                LoadMediaAsync();
+            };
+
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private void ToggleDrawer(Border drawer, Action loadAction)
+        {
+            bool willOpen = drawer.Visibility != Visibility.Visible;
+            _wifiDrawer.Visibility = Visibility.Collapsed;
+            _btDrawer.Visibility = Visibility.Collapsed;
+            _audioDrawer.Visibility = Visibility.Collapsed;
+
+            if (willOpen)
+            {
+                drawer.Visibility = Visibility.Visible;
+                loadAction();
+            }
+        }
+
+        private Border CreateSplitRadioTile(
+            string title, string subtitle,
+            out ContentControl iconHost, out TextBlock titleBlock, out TextBlock subtitleBlock,
+            Action onTogglePower, Action onExpandList)
+        {
+            Border b = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(0)
+            };
+
+            Grid g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(32) });
+
+            // Left clickable area: toggle radio ON/OFF
+            Border leftArea = new Border
+            {
+                Background = Brushes.Transparent,
+                Padding = new Thickness(10, 10, 6, 10),
+                Cursor = Cursors.Hand,
+                ToolTip = "Clique para ligar ou desligar " + title
+            };
+            DockPanel dp = new DockPanel();
+            iconHost = new ContentControl
+            {
+                Width = 22,
+                Height = 22,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(iconHost, Dock.Left);
+
+            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleBlock = new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _fgBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+            subtitleBlock = new TextBlock { Text = subtitle, FontSize = 10.5, Foreground = _subBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+            texts.Children.Add(titleBlock);
+            texts.Children.Add(subtitleBlock);
+
+            dp.Children.Add(iconHost);
+            dp.Children.Add(texts);
+            leftArea.Child = dp;
+            leftArea.MouseLeftButtonUp += delegate { onTogglePower(); };
+            Grid.SetColumn(leftArea, 0);
+
+            // Subtle vertical divider
+            Border div = new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(45, 255, 255, 255)),
+                Margin = new Thickness(0, 8, 0, 8)
+            };
+            Grid.SetColumn(div, 1);
+
+            // Right clickable chevron: open full list
+            Border rightArea = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                ToolTip = "Ver opções de " + title,
+                Child = new TextBlock
+                {
+                    Text = "›",
+                    FontSize = 18,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -2, 0, 0)
+                }
+            };
+            rightArea.MouseLeftButtonUp += delegate { onExpandList(); };
+            Grid.SetColumn(rightArea, 2);
+
+            g.Children.Add(leftArea);
+            g.Children.Add(div);
+            g.Children.Add(rightArea);
+            b.Child = g;
+            return b;
+        }
+
+        private void UpdateRadioTileVisuals(string connectedSsid)
+        {
+            // Wi-Fi tile
+            _wifiTile.Background = _wifiOn ? _accentBrush : _cardBrush;
+            Brush wFg = _wifiOn ? Brushes.White : _fgBrush;
+            Brush wSub = _wifiOn ? new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)) : _subBrush;
+            _wifiIconWrap.Content = VectorIcons.CreateWifiIcon(wFg, _wifiOn);
+            _wifiTitle.Foreground = wFg;
+            _wifiSubtitle.Foreground = wSub;
+            _wifiSubtitle.Text = !_wifiOn ? "Desligado" : (!string.IsNullOrEmpty(connectedSsid) ? connectedSsid : "Ligado");
+
+            // Bluetooth tile
+            _btTile.Background = _btOn ? _accentBrush : _cardBrush;
+            Brush bFg = _btOn ? Brushes.White : _fgBrush;
+            Brush bSub = _btOn ? new SolidColorBrush(Color.FromArgb(220, 255, 255, 255)) : _subBrush;
+            _btIconWrap.Content = VectorIcons.CreatePathIcon("M7,7 L17,17 L12,21 V3 L17,7 L7,17", 15, bFg, true);
+            _btTitle.Foreground = bFg;
+            _btSubtitle.Foreground = bSub;
+            _btSubtitle.Text = _btOn ? "Ligado" : "Desligado";
+        }
+
+        private void ToggleWifiRadio()
+        {
+            bool target = !_wifiOn;
+            _wifiSubtitle.Text = target ? "Ligando..." : "Desligando...";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                RadioService.SetRadioState(Windows.Devices.Radios.RadioKind.WiFi, target);
+                Thread.Sleep(600);
+                bool nowOn = RadioService.IsRadioOn(Windows.Devices.Radios.RadioKind.WiFi);
+                string ssid = nowOn ? WifiService.GetConnectedSsid() : "";
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _wifiOn = nowOn;
+                    UpdateRadioTileVisuals(ssid);
+                    if (_wifiDrawer.Visibility == Visibility.Visible)
+                    {
+                        LoadWifiAsync(nowOn);
+                    }
+                }));
+            });
+        }
+
+        private void ToggleBluetoothRadio()
+        {
+            bool target = !_btOn;
+            _btSubtitle.Text = target ? "Ligando..." : "Desligando...";
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                RadioService.SetRadioState(Windows.Devices.Radios.RadioKind.Bluetooth, target);
+                Thread.Sleep(600);
+                bool nowOn = RadioService.IsRadioOn(Windows.Devices.Radios.RadioKind.Bluetooth);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _btOn = nowOn;
+                    UpdateRadioTileVisuals(_wifiOn ? _wifiSubtitle.Text : "");
+                    if (_btDrawer.Visibility == Visibility.Visible)
+                    {
+                        LoadBluetoothAsync(false);
+                    }
+                }));
+            });
+        }
+
+        private Border CreateDrawerContainer(string title, StackPanel listPanel, string refreshText, Action onRefresh, string footerLabel, string settingsUri)
+        {
+            Border container = new Border
+            {
+                Visibility = Visibility.Collapsed,
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+
+            StackPanel sp = new StackPanel();
+            DockPanel header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+            TextBlock titleLbl = new TextBlock
+            {
+                Text = title,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Button refreshBtn = new Button
+            {
+                Content = refreshText,
+                FontSize = 11,
+                Foreground = _accentBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand
+            };
+            refreshBtn.Click += delegate { onRefresh(); };
+            DockPanel.SetDock(refreshBtn, Dock.Right);
+            header.Children.Add(refreshBtn);
+            header.Children.Add(titleLbl);
+            sp.Children.Add(header);
+
+            ScrollViewer listScroll = new ScrollViewer
+            {
+                MaxHeight = 190,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                Content = listPanel
+            };
+            sp.Children.Add(listScroll);
+
+            Button moreBtn = new Button
+            {
+                Content = footerLabel,
+                FontSize = 11.5,
+                Foreground = _accentBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Margin = new Thickness(0, 8, 0, 0),
+                Cursor = Cursors.Hand
+            };
+            moreBtn.Click += delegate { OpenUri(settingsUri); Close(); };
+            sp.Children.Add(moreBtn);
+
+            container.Child = sp;
+            return container;
+        }
+
+        private void LoadInitialHeaderInfo()
+        {
+            List<AudioOutputDevice> devs = AudioDeviceService.ListOutputDevices();
+            foreach (AudioOutputDevice d in devs)
+            {
+                if (d.IsDefault)
+                {
+                    _audioDeviceLabel.Text = d.Name + " ▾";
+                    break;
+                }
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool wOn = RadioService.IsRadioOn(Windows.Devices.Radios.RadioKind.WiFi);
+                bool bOn = RadioService.IsRadioOn(Windows.Devices.Radios.RadioKind.Bluetooth);
+                string ssid = wOn ? WifiService.GetConnectedSsid() : "";
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _wifiOn = wOn;
+                    _btOn = bOn;
+                    UpdateRadioTileVisuals(ssid);
+                }));
+            });
+        }
+
+        private void LoadAudioDevices()
+        {
+            _audioListPanel.Children.Clear();
+            List<AudioOutputDevice> devices = AudioDeviceService.ListOutputDevices();
+            if (devices.Count == 0)
+            {
+                _audioListPanel.Children.Add(new TextBlock { Text = "Nenhuma saída encontrada", FontSize = 11.5, Foreground = _subBrush });
+                return;
+            }
+
+            foreach (AudioOutputDevice dev in devices)
+            {
+                AudioOutputDevice captured = dev;
+                Border row = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 6, 8, 6),
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Background = captured.IsDefault ? new SolidColorBrush(Color.FromArgb(50, 56, 130, 246)) : Brushes.Transparent,
+                    Cursor = Cursors.Hand
+                };
+                DockPanel dp = new DockPanel();
+                TextBlock check = new TextBlock
+                {
+                    Text = captured.IsDefault ? "●" : "○",
+                    FontSize = 11,
+                    Foreground = captured.IsDefault ? _accentBrush : _subBrush,
+                    Margin = new Thickness(0, 0, 8, 0),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                TextBlock name = new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 12,
+                    FontWeight = captured.IsDefault ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = _fgBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                };
+                DockPanel.SetDock(check, Dock.Left);
+                dp.Children.Add(check);
+                dp.Children.Add(name);
+                row.Child = dp;
+
+                row.MouseLeftButtonUp += delegate
+                {
+                    AudioDeviceService.SetDefaultOutputDevice(captured.Id);
+                    _audioDeviceLabel.Text = captured.Name + " ▾";
+                    float v = AudioDeviceService.GetVolume();
+                    bool m = AudioDeviceService.GetMute();
+                    _volSlider.Value = Math.Round(v * 100);
+                    _muteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, m);
+                    _volPctText.Text = m ? "Mudo" : (Math.Round(v * 100) + "%");
+                    LoadAudioDevices();
+                };
+
+                _audioListPanel.Children.Add(row);
+            }
+        }
+
+        private void LoadWifiAsync(bool activeScan)
+        {
+            _wifiListPanel.Children.Clear();
+            if (!_wifiOn)
+            {
+                _wifiListPanel.Children.Add(new TextBlock { Text = "Wi-Fi está desligado. Clique no botão Wi-Fi acima para ligar.", FontSize = 11.5, Foreground = _subBrush, TextWrapping = TextWrapping.Wrap });
+                return;
+            }
+            _wifiListPanel.Children.Add(new TextBlock { Text = "Buscando todas as redes Wi-Fi...", FontSize = 11.5, Foreground = _subBrush });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<WifiNetworkInfo> nets = WifiService.ScanNetworks(activeScan);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _wifiListPanel.Children.Clear();
+                    if (nets.Count == 0)
+                    {
+                        _wifiListPanel.Children.Add(new TextBlock { Text = "Nenhuma rede Wi-Fi encontrada.", FontSize = 11.5, Foreground = _subBrush });
+                        return;
+                    }
+
+                    foreach (WifiNetworkInfo net in nets)
+                    {
+                        WifiNetworkInfo captured = net;
+                        StackPanel itemWrap = new StackPanel();
+                        Border row = new Border
+                        {
+                            CornerRadius = new CornerRadius(8),
+                            Padding = new Thickness(8, 6, 8, 6),
+                            Margin = new Thickness(0, 2, 0, 2),
+                            Background = captured.IsConnected ? new SolidColorBrush(Color.FromArgb(50, 56, 130, 246)) : Brushes.Transparent,
+                            Cursor = Cursors.Hand
+                        };
+                        DockPanel dp = new DockPanel();
+                        TextBlock rightLbl = new TextBlock
+                        {
+                            Text = captured.IsConnected ? "Conectado" : ((captured.IsSecured ? "🔒 " : "") + captured.SignalPercent + "%"),
+                            FontSize = 11,
+                            Foreground = captured.IsConnected ? new SolidColorBrush(Color.FromRgb(74, 222, 128)) : _subBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        DockPanel.SetDock(rightLbl, Dock.Right);
+
+                        TextBlock nameLbl = new TextBlock
+                        {
+                            Text = captured.Ssid,
+                            FontSize = 12,
+                            FontWeight = captured.IsConnected ? FontWeights.SemiBold : FontWeights.Normal,
+                            Foreground = _fgBrush,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        };
+                        dp.Children.Add(rightLbl);
+                        dp.Children.Add(nameLbl);
+                        row.Child = dp;
+                        itemWrap.Children.Add(row);
+
+                        StackPanel passBoxPanel = new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal,
+                            Visibility = Visibility.Collapsed,
+                            Margin = new Thickness(8, 4, 8, 6)
+                        };
+                        PasswordBox pwdBox = new PasswordBox { Width = 185, Height = 26, Margin = new Thickness(0, 0, 6, 0) };
+                        Button connectBtn = CreateFooterBtn("Conectar", _accentBrush, Brushes.White, delegate
+                        {
+                            string pwd = pwdBox.Password;
+                            if (!string.IsNullOrEmpty(pwd))
+                            {
+                                rightLbl.Text = "Conectando...";
+                                passBoxPanel.Visibility = Visibility.Collapsed;
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    WifiService.ConnectWithPassword(captured.Ssid, pwd);
+                                    Thread.Sleep(1800);
+                                    Dispatcher.BeginInvoke(new Action(delegate { LoadWifiAsync(false); LoadInitialHeaderInfo(); }));
+                                });
+                            }
+                        });
+                        connectBtn.Width = 72;
+                        connectBtn.Height = 26;
+                        passBoxPanel.Children.Add(pwdBox);
+                        passBoxPanel.Children.Add(connectBtn);
+                        itemWrap.Children.Add(passBoxPanel);
+
+                        row.MouseLeftButtonUp += delegate
+                        {
+                            if (captured.IsConnected)
+                            {
+                                rightLbl.Text = "Desconectando...";
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    WifiService.Disconnect();
+                                    Thread.Sleep(800);
+                                    Dispatcher.BeginInvoke(new Action(delegate { LoadWifiAsync(false); LoadInitialHeaderInfo(); }));
+                                });
+                            }
+                            else if (captured.HasProfile || !captured.IsSecured)
+                            {
+                                rightLbl.Text = "Conectando...";
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    WifiService.ConnectSaved(!string.IsNullOrEmpty(captured.ProfileName) ? captured.ProfileName : captured.Ssid);
+                                    Thread.Sleep(1800);
+                                    Dispatcher.BeginInvoke(new Action(delegate { LoadWifiAsync(false); LoadInitialHeaderInfo(); }));
+                                });
+                            }
+                            else
+                            {
+                                passBoxPanel.Visibility = passBoxPanel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                                if (passBoxPanel.Visibility == Visibility.Visible) pwdBox.Focus();
+                            }
+                        };
+
+                        _wifiListPanel.Children.Add(itemWrap);
+                    }
+                }));
+            });
+        }
+
+        private void LoadBluetoothAsync(bool scanNearby)
+        {
+            _btListPanel.Children.Clear();
+            if (!_btOn)
+            {
+                _btListPanel.Children.Add(new TextBlock { Text = "Bluetooth está desligado. Clique no botão Bluetooth acima para ligar.", FontSize = 11.5, Foreground = _subBrush, TextWrapping = TextWrapping.Wrap });
+                return;
+            }
+            _btListPanel.Children.Add(new TextBlock
+            {
+                Text = scanNearby ? "Procurando dispositivos Bluetooth próximos..." : "Carregando dispositivos Bluetooth...",
+                FontSize = 11.5,
+                Foreground = _subBrush
+            });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<BluetoothDeviceInfo> devs = BluetoothService.GetDevices(scanNearby);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    _btListPanel.Children.Clear();
+                    if (devs.Count == 0)
+                    {
+                        _btListPanel.Children.Add(new TextBlock { Text = "Nenhum dispositivo Bluetooth encontrado.", FontSize = 11.5, Foreground = _subBrush });
+                        return;
+                    }
+
+                    foreach (BluetoothDeviceInfo dev in devs)
+                    {
+                        BluetoothDeviceInfo captured = dev;
+                        Border row = new Border
+                        {
+                            CornerRadius = new CornerRadius(8),
+                            Padding = new Thickness(8, 6, 8, 6),
+                            Margin = new Thickness(0, 2, 0, 2),
+                            Background = captured.IsConnected ? new SolidColorBrush(Color.FromArgb(50, 56, 130, 246)) : Brushes.Transparent,
+                            Cursor = Cursors.Hand
+                        };
+                        DockPanel dp = new DockPanel();
+                        TextBlock statusLbl = new TextBlock
+                        {
+                            Text = captured.IsConnected ? "Conectado" : (captured.IsPaired ? "Pareado" : "Disponível"),
+                            FontSize = 11,
+                            Foreground = captured.IsConnected ? new SolidColorBrush(Color.FromRgb(74, 222, 128)) : _subBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        DockPanel.SetDock(statusLbl, Dock.Right);
+
+                        TextBlock nameLbl = new TextBlock
+                        {
+                            Text = captured.Name,
+                            FontSize = 12,
+                            FontWeight = captured.IsConnected ? FontWeights.SemiBold : FontWeights.Normal,
+                            Foreground = _fgBrush,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        };
+                        dp.Children.Add(statusLbl);
+                        dp.Children.Add(nameLbl);
+                        row.Child = dp;
+
+                        row.MouseLeftButtonUp += delegate
+                        {
+                            if (!captured.IsPaired)
+                            {
+                                OpenUri("ms-settings:bluetooth");
+                                Close();
+                                return;
+                            }
+                            bool targetConnect = !captured.IsConnected;
+                            statusLbl.Text = targetConnect ? "Conectando..." : "Desconectando...";
+                            ThreadPool.QueueUserWorkItem(delegate
+                            {
+                                BluetoothService.ToggleAudioConnection(captured, targetConnect);
+                                Thread.Sleep(1200);
+                                Dispatcher.BeginInvoke(new Action(delegate { LoadBluetoothAsync(false); }));
+                            });
+                        };
+
+                        _btListPanel.Children.Add(row);
+                    }
+                }));
+            });
+        }
+
+        private void LoadMediaAsync()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                MediaPreviewInfo info = MediaService.GetCurrentMedia();
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (info.HasMedia)
+                    {
+                        _mediaTitle.Text = info.Title;
+                        _mediaArtist.Text = !string.IsNullOrEmpty(info.Artist) ? info.Artist : info.AppName;
+                        _mediaIsPlaying = info.IsPlaying;
+                        _playPauseBtn.Content = VectorIcons.CreatePathIcon(
+                            _mediaIsPlaying ? "M6,5 H10 V19 H6 Z M14,5 H18 V19 H14 Z" : "M6,4 L18,12 L6,20 Z",
+                            13, _fgBrush, false);
+
+                        if (info.Thumbnail != null)
+                        {
+                            _mediaThumb.Source = info.Thumbnail;
+                            _mediaThumbPlaceholder.Child = _mediaThumb;
+                        }
+                    }
+                    else
+                    {
+                        _mediaTitle.Text = "Nenhuma mídia ativa";
+                        _mediaArtist.Text = "Reproduza áudio ou vídeo";
+                        _playPauseBtn.Content = VectorIcons.CreatePathIcon("M6,4 L18,12 L6,20 Z", 13, _fgBrush, false);
+                    }
+                }));
+            });
+        }
+
+        private Border CreateActionTile(UIElement icon, string title, string subtitle, Brush bg, Brush fg, Brush sub, out TextBlock subtitleBlock, Action onClick)
+        {
+            Border b = new Border
+            {
+                Background = bg,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Cursor = Cursors.Hand
+            };
+            DockPanel dp = new DockPanel();
+            Border iconWrap = new Border
+            {
+                Width = 26,
+                Height = 26,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon
+            };
+            DockPanel.SetDock(iconWrap, Dock.Left);
+
+            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(new TextBlock { Text = title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = fg, TextTrimming = TextTrimming.CharacterEllipsis });
+            subtitleBlock = new TextBlock { Text = subtitle, FontSize = 11, Foreground = sub, TextTrimming = TextTrimming.CharacterEllipsis };
+            texts.Children.Add(subtitleBlock);
+
+            dp.Children.Add(iconWrap);
+            dp.Children.Add(texts);
+            b.Child = dp;
+            b.MouseLeftButtonUp += delegate { onClick(); };
+            return b;
+        }
+
+        private Button CreateSmallIconBtn(string pathData, Brush fg, string tooltip, Action onClick)
+        {
+            Button btn = new Button
+            {
+                Content = VectorIcons.CreatePathIcon(pathData, 13, fg, false),
+                ToolTip = tooltip,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(7, 5, 7, 5),
+                Cursor = Cursors.Hand
+            };
+            btn.Click += delegate { onClick(); };
+            return btn;
+        }
+
+        private Button CreateFooterBtn(string text, Brush bg, Brush fg, Action onClick)
+        {
+            Button btn = new Button
+            {
+                Content = text,
+                Height = 32,
+                Background = bg,
+                Foreground = fg,
+                BorderThickness = new Thickness(0),
+                FontSize = 12,
+                Cursor = Cursors.Hand
+            };
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            btn.Template = tpl;
+            btn.Click += delegate { onClick(); };
+            return btn;
+        }
+
+        private void OpenUri(string uri)
+        {
+            try { Process.Start(new ProcessStartInfo(uri) { UseShellExecute = true }); } catch { }
+        }
+    }
+
+    public class SystemMonitorPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        private readonly Brush _cardBrush;
+        private readonly Brush _fgBrush;
+        private readonly Brush _subBrush;
+        private readonly Brush _barBgBrush;
+
+        private readonly TextBlock _cpuNameTxt;
+        private readonly TextBlock _cpuStatTxt;
+        private readonly TextBlock _cpuTempTxt;
+        private readonly Border _cpuBarFill;
+
+        private readonly TextBlock _ramStatTxt;
+        private readonly TextBlock _ramDetailTxt;
+        private readonly Border _ramBarFill;
+
+        private readonly TextBlock _gpuNameTxt;
+        private readonly TextBlock _gpuStatTxt;
+        private readonly TextBlock _gpuTempTxt;
+        private readonly TextBlock _gpuVramTxt;
+        private readonly Border _gpuBarFill;
+
+        private readonly TextBlock _diskActTxt;
+        private readonly StackPanel _drivesPanel;
+
+        private readonly System.Windows.Threading.DispatcherTimer _refreshTimer;
+        private readonly Func<int> _getLatestCpu;
+
+        public SystemMonitorPopupWindow(DockConfig config, Func<int> getLatestCpu, double anchorRightX, double topY)
+        {
+            _getLatestCpu = getLatestCpu;
+
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 340;
+            SizeToContent = SizeToContent.Height;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
+                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
+            _cardBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
+                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+            _barBgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(35, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(45, 255, 255, 255));
+
+            Border shell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+
+            StackPanel root = new StackPanel();
+
+            // Header
+            TextBlock header = new TextBlock
+            {
+                Text = "Monitor do Sistema",
+                FontSize = 13.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                Margin = new Thickness(2, 0, 0, 10)
+            };
+            root.Children.Add(header);
+
+            // 1. CPU Card
+            Border cpuCard = CreateMetricCard(out _cpuNameTxt, out _cpuStatTxt, out _cpuTempTxt, out _cpuBarFill,
+                "Processador (CPU)", Color.FromRgb(56, 130, 246));
+            root.Children.Add(cpuCard);
+
+            // 2. RAM Card
+            Border ramCard = CreateMetricCard(out _ramDetailTxt, out _ramStatTxt, out _ramDetailTxt, out _ramBarFill,
+                "Memória RAM", Color.FromRgb(168, 85, 247));
+            // Fix separate title & detail on RAM card
+            root.Children.Remove(ramCard);
+            TextBlock ramTitleUnused;
+            ramCard = CreateMetricCard(out ramTitleUnused, out _ramStatTxt, out _ramDetailTxt, out _ramBarFill,
+                "Memória RAM", Color.FromRgb(168, 85, 247));
+            root.Children.Add(ramCard);
+
+            // 3. GPU Card
+            Border gpuCard = CreateGpuCard(out _gpuNameTxt, out _gpuStatTxt, out _gpuTempTxt, out _gpuVramTxt, out _gpuBarFill);
+            root.Children.Add(gpuCard);
+
+            // 4. SSD / Drives Card
+            Border ssdCard = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            StackPanel ssdStack = new StackPanel();
+            DockPanel ssdHdr = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            _diskActTxt = new TextBlock
+            {
+                Text = "Ativ. 0%",
+                FontSize = 11.5,
+                Foreground = _subBrush,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            DockPanel.SetDock(_diskActTxt, Dock.Right);
+            ssdHdr.Children.Add(_diskActTxt);
+            ssdHdr.Children.Add(new TextBlock
+            {
+                Text = "Armazenamento (SSD / Discos)",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush
+            });
+            ssdStack.Children.Add(ssdHdr);
+
+            _drivesPanel = new StackPanel();
+            ssdStack.Children.Add(_drivesPanel);
+            ssdCard.Child = ssdStack;
+            root.Children.Add(ssdCard);
+
+            // Footer: Task Manager button
+            Button taskBtn = new Button
+            {
+                Content = "Abrir Gerenciador de Tarefas",
+                Height = 32,
+                Background = _cardBrush,
+                Foreground = _fgBrush,
+                BorderThickness = new Thickness(0),
+                FontSize = 12,
+                Cursor = Cursors.Hand
+            };
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            taskBtn.Template = tpl;
+            taskBtn.Click += delegate
+            {
+                try { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); } catch { }
+                Close();
+            };
+            root.Children.Add(taskBtn);
+
+            shell.Child = root;
+            Content = shell;
+
+            _refreshTimer = new System.Windows.Threading.DispatcherTimer();
+            _refreshTimer.Interval = TimeSpan.FromMilliseconds(1600);
+            _refreshTimer.Tick += delegate { RefreshAsync(); };
+
+            Loaded += delegate
+            {
+                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, anchorRightX - ActualWidth));
+                Top = topY + 4;
+                Activate();
+                RefreshAsync();
+                _refreshTimer.Start();
+            };
+
+            Closed += delegate { _refreshTimer.Stop(); };
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private Border CreateMetricCard(out TextBlock titleTxt, out TextBlock pctTxt, out TextBlock rightSubTxt, out Border barFill, string defaultTitle, Color barColor)
+        {
+            Border card = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            StackPanel sp = new StackPanel();
+
+            DockPanel topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            pctTxt = new TextBlock
+            {
+                Text = "0%",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _fgBrush
+            };
+            DockPanel.SetDock(pctTxt, Dock.Right);
+
+            titleTxt = new TextBlock
+            {
+                Text = defaultTitle,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            topRow.Children.Add(pctTxt);
+            topRow.Children.Add(titleTxt);
+            sp.Children.Add(topRow);
+
+            rightSubTxt = new TextBlock
+            {
+                Text = "Carregando...",
+                FontSize = 11,
+                Foreground = _subBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            };
+            sp.Children.Add(rightSubTxt);
+
+            Border barTrack = new Border
+            {
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = _barBgBrush,
+                ClipToBounds = true
+            };
+            barFill = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(barColor)
+            };
+            barTrack.Child = barFill;
+            sp.Children.Add(barTrack);
+
+            card.Child = sp;
+            return card;
+        }
+
+        private Border CreateGpuCard(out TextBlock nameTxt, out TextBlock statTxt, out TextBlock tempTxt, out TextBlock vramTxt, out Border barFill)
+        {
+            Border card = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            StackPanel sp = new StackPanel();
+
+            DockPanel topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+            statTxt = new TextBlock
+            {
+                Text = "--%",
+                FontSize = 12.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = _fgBrush
+            };
+            DockPanel.SetDock(statTxt, Dock.Right);
+
+            nameTxt = new TextBlock
+            {
+                Text = "Placa de Vídeo (GPU)",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            topRow.Children.Add(statTxt);
+            topRow.Children.Add(nameTxt);
+            sp.Children.Add(topRow);
+
+            DockPanel subRow = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            tempTxt = new TextBlock
+            {
+                Text = "Temp: --",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            DockPanel.SetDock(tempTxt, Dock.Right);
+
+            vramTxt = new TextBlock
+            {
+                Text = "VRAM: --",
+                FontSize = 11,
+                Foreground = _subBrush
+            };
+            subRow.Children.Add(tempTxt);
+            subRow.Children.Add(vramTxt);
+            sp.Children.Add(subRow);
+
+            Border barTrack = new Border
+            {
+                Height = 6,
+                CornerRadius = new CornerRadius(3),
+                Background = _barBgBrush,
+                ClipToBounds = true
+            };
+            barFill = new Border
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Width = 0,
+                CornerRadius = new CornerRadius(3),
+                Background = new SolidColorBrush(Color.FromRgb(34, 197, 94))
+            };
+            barTrack.Child = barFill;
+            sp.Children.Add(barTrack);
+
+            card.Child = sp;
+            return card;
+        }
+
+        private void RefreshAsync()
+        {
+            int cpuNow = _getLatestCpu != null ? _getLatestCpu() : 0;
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                HardwareSnapshot snap = HardwareMonitorService.CaptureDetailedSnapshot(cpuNow);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!IsLoaded) return;
+                    double maxBarW = 272.0;
+
+                    // CPU
+                    _cpuNameTxt.Text = snap.CpuName;
+                    _cpuStatTxt.Text = snap.CpuUsagePercent + "%";
+                    _cpuTempTxt.Text = snap.CpuTempCelsius > 0
+                        ? string.Format("Temperatura: {0:0}°C", snap.CpuTempCelsius)
+                        : "Temperatura: indisponível sem driver/admin";
+                    _cpuBarFill.Width = maxBarW * (snap.CpuUsagePercent / 100.0);
+
+                    // RAM
+                    _ramStatTxt.Text = snap.RamUsagePercent + "%";
+                    _ramDetailTxt.Text = string.Format("{0:0.0} GB em uso de {1:0.0} GB", snap.RamUsedGb, snap.RamTotalGb);
+                    _ramBarFill.Width = maxBarW * (snap.RamUsagePercent / 100.0);
+
+                    // GPU
+                    _gpuNameTxt.Text = snap.GpuName;
+                    _gpuStatTxt.Text = snap.GpuUsagePercent >= 0 ? (snap.GpuUsagePercent + "%") : "Ativa";
+                    _gpuTempTxt.Text = snap.GpuTempCelsius > 0
+                        ? string.Format("🌡 {0:0}°C", snap.GpuTempCelsius)
+                        : "Temp: N/D";
+                    _gpuVramTxt.Text = snap.GpuVramTotalGb > 0
+                        ? string.Format("VRAM: {0:0.1} / {1:0.1} GB", snap.GpuVramUsedGb, snap.GpuVramTotalGb)
+                        : "GPU integrada / sem leitura VRAM";
+                    _gpuBarFill.Width = snap.GpuUsagePercent >= 0 ? (maxBarW * (snap.GpuUsagePercent / 100.0)) : 0;
+
+                    // SSD / Drives
+                    _diskActTxt.Text = "Atividade: " + snap.DiskActivityPercent + "%";
+                    _drivesPanel.Children.Clear();
+                    foreach (DriveUsageInfo d in snap.Drives)
+                    {
+                        StackPanel ds = new StackPanel { Margin = new Thickness(0, 3, 0, 4) };
+                        DockPanel dr = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+                        TextBlock freeTxt = new TextBlock
+                        {
+                            Text = string.Format("{0:0.0} / {1:0.0} GB ({2:0}%)", d.UsedGb, d.TotalGb, d.PercentUsed),
+                            FontSize = 11,
+                            Foreground = _subBrush
+                        };
+                        DockPanel.SetDock(freeTxt, Dock.Right);
+                        dr.Children.Add(freeTxt);
+                        dr.Children.Add(new TextBlock
+                        {
+                            Text = d.Name + " " + d.Label,
+                            FontSize = 11.5,
+                            Foreground = _fgBrush,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        });
+                        ds.Children.Add(dr);
+
+                        Border track = new Border
+                        {
+                            Height = 5,
+                            CornerRadius = new CornerRadius(2.5),
+                            Background = _barBgBrush,
+                            ClipToBounds = true
+                        };
+                        Color dColor = d.PercentUsed > 85 ? Color.FromRgb(239, 68, 68) : Color.FromRgb(14, 165, 233);
+                        track.Child = new Border
+                        {
+                            HorizontalAlignment = HorizontalAlignment.Left,
+                            Width = maxBarW * (Math.Min(100.0, d.PercentUsed) / 100.0),
+                            CornerRadius = new CornerRadius(2.5),
+                            Background = new SolidColorBrush(dColor)
+                        };
+                        ds.Children.Add(track);
+                        _drivesPanel.Children.Add(ds);
+                    }
+                }));
+            });
+        }
+    }
+
+    public class AppLauncherPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        private readonly DockConfig _config;
+        private readonly DockWindow _dock;
+        private readonly Brush _cardBrush;
+        private readonly Brush _fgBrush;
+        private readonly Brush _subBrush;
+        private readonly TextBox _searchBox;
+        private readonly WrapPanel _appsGrid;
+        private List<InstalledAppInfo> _allApps = new List<InstalledAppInfo>();
+        private InstalledAppInfo _firstMatch = null;
+
+        public AppLauncherPopupWindow(DockConfig config, DockWindow dock, double leftX, double topY)
+        {
+            _config = config;
+            _dock = dock;
+
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 440;
+            Height = 470;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
+                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
+            _cardBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
+                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+
+            Border shell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+
+            DockPanel root = new DockPanel();
+
+            // Top: Search input
+            Border searchWrap = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            DockPanel searchRow = new DockPanel();
+            UIElement searchIcon = VectorIcons.CreateSearchIcon(_subBrush);
+            Border iconPad = new Border { Margin = new Thickness(0, 0, 8, 0), Child = searchIcon, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(iconPad, Dock.Left);
+
+            _searchBox = new TextBox
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = _fgBrush,
+                CaretBrush = _fgBrush,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 13,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _searchBox.TextChanged += delegate { RenderFilteredApps(_searchBox.Text); };
+            _searchBox.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter && _firstMatch != null)
+                {
+                    LaunchApp(_firstMatch);
+                }
+            };
+
+            searchRow.Children.Add(iconPad);
+            searchRow.Children.Add(_searchBox);
+            searchWrap.Child = searchRow;
+            DockPanel.SetDock(searchWrap, Dock.Top);
+            root.Children.Add(searchWrap);
+
+            // Bottom: Native Start Menu button
+            Button winStartBtn = new Button
+            {
+                Content = "Abrir Menu Iniciar nativo do Windows",
+                Height = 32,
+                Margin = new Thickness(0, 10, 0, 0),
+                Background = _cardBrush,
+                Foreground = _fgBrush,
+                BorderThickness = new Thickness(0),
+                FontSize = 12,
+                Cursor = Cursors.Hand
+            };
+            ControlTemplate tpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory bd = new FrameworkElementFactory(typeof(Border));
+            bd.SetValue(Border.CornerRadiusProperty, new CornerRadius(10));
+            bd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            FrameworkElementFactory cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
+            tpl.VisualTree = bd;
+            winStartBtn.Template = tpl;
+            winStartBtn.Click += delegate { Close(); Win32Interop.SendWinKey(); };
+            DockPanel.SetDock(winStartBtn, Dock.Bottom);
+            root.Children.Add(winStartBtn);
+
+            // Center: Scrollable apps grid
+            _appsGrid = new WrapPanel { Orientation = Orientation.Horizontal };
+            ScrollViewer scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = _appsGrid
+            };
+            root.Children.Add(scroll);
+
+            shell.Child = root;
+            Content = shell;
+
+            Loaded += delegate
+            {
+                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, leftX));
+                Top = topY + 4;
+                Activate();
+                _searchBox.Focus();
+                LoadAppsAsync();
+            };
+
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private void LoadAppsAsync()
+        {
+            _appsGrid.Children.Clear();
+            _appsGrid.Children.Add(new TextBlock
+            {
+                Text = "Carregando aplicativos instalados...",
+                FontSize = 12,
+                Foreground = _subBrush,
+                Margin = new Thickness(6)
+            });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<InstalledAppInfo> apps = InstalledAppsService.GetInstalledApps(false);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!IsLoaded) return;
+                    _allApps = apps;
+                    RenderFilteredApps(_searchBox.Text);
+                }));
+            });
+        }
+
+        private void RenderFilteredApps(string query)
+        {
+            _appsGrid.Children.Clear();
+            _firstMatch = null;
+            string q = (query ?? "").Trim();
+
+            int shown = 0;
+            foreach (InstalledAppInfo app in _allApps)
+            {
+                if (!string.IsNullOrEmpty(q) && app.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+                    continue;
+
+                if (_firstMatch == null) _firstMatch = app;
+
+                InstalledAppInfo captured = app;
+                Border tile = new Border
+                {
+                    Width = 92,
+                    Height = 82,
+                    CornerRadius = new CornerRadius(10),
+                    Margin = new Thickness(3),
+                    Padding = new Thickness(6, 8, 6, 6),
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                    ToolTip = captured.Name + " (clique direito para fixar na Dock)"
+                };
+
+                tile.MouseEnter += delegate { tile.Background = _cardBrush; };
+                tile.MouseLeave += delegate { tile.Background = Brushes.Transparent; };
+
+                StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                Image img = new Image
+                {
+                    Width = 34,
+                    Height = 34,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Source = IconExtractor.GetIconForPath(captured.ShortcutPath, IntPtr.Zero)
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+                TextBlock lbl = new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 11,
+                    Foreground = _fgBrush,
+                    TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 30,
+                    Margin = new Thickness(0, 5, 0, 0)
+                };
+
+                sp.Children.Add(img);
+                sp.Children.Add(lbl);
+                tile.Child = sp;
+
+                tile.MouseLeftButtonUp += delegate { LaunchApp(captured); };
+
+                ContextMenu cm = new ContextMenu();
+                MenuItem openMi = new MenuItem { Header = "Abrir" };
+                openMi.Click += delegate { LaunchApp(captured); };
+                MenuItem pinMi = new MenuItem { Header = "Fixar na MyDock" };
+                pinMi.Click += delegate
+                {
+                    _config.PinnedApps.Add(new PinnedApp(captured.Name, captured.TargetPath, captured.Arguments));
+                    _config.Save();
+                    _dock.RefreshDockItems(true);
+                };
+                cm.Items.Add(openMi);
+                cm.Items.Add(pinMi);
+                tile.ContextMenu = cm;
+
+                _appsGrid.Children.Add(tile);
+                shown++;
+                if (shown >= 60) break; // keep UI super snappy
+            }
+
+            if (shown == 0)
+            {
+                _appsGrid.Children.Add(new TextBlock
+                {
+                    Text = "Nenhum aplicativo encontrado.",
+                    FontSize = 12,
+                    Foreground = _subBrush,
+                    Margin = new Thickness(6)
+                });
+            }
+        }
+
+        private void LaunchApp(InstalledAppInfo app)
+        {
+            Close();
+            try
+            {
+                Process.Start(new ProcessStartInfo(app.ShortcutPath) { UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+
+    public class TrayOverflowPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        private readonly DockWindow _dock;
+        private readonly Brush _hoverBrush;
+        private readonly Brush _fgBrush;
+        private readonly Brush _subBrush;
+        private readonly WrapPanel _grid;
+
+        public TrayOverflowPopupWindow(DockConfig config, DockWindow dock, double leftX, double topY)
+        {
+            _dock = dock;
+
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 252; // 5 crisp icons per row (5 * 42 + padding)
+            SizeToContent = SizeToContent.Height;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(244, 245, 247, 252))
+                : new SolidColorBrush(Color.FromArgb(242, 24, 26, 32));
+            _hoverBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(28, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(55, 255, 255, 255));
+            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+
+            _grid = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+
+            Border shell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(12),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 20, ShadowDepth = 5, Opacity = 0.48 },
+                Child = _grid
+            };
+
+            Content = shell;
+
+            Loaded += delegate
+            {
+                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, leftX - 24));
+                Top = topY + 4;
+                Activate();
+                LoadTrayAppsAsync();
+            };
+
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private void LoadTrayAppsAsync()
+        {
+            _grid.Children.Clear();
+            _grid.Children.Add(new TextBlock
+            {
+                Text = "Carregando...",
+                FontSize = 11.5,
+                Foreground = _subBrush,
+                Margin = new Thickness(4)
+            });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                List<TrayAppInfo> apps = TrayAppsService.GetBackgroundTrayApps();
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!IsLoaded) return;
+                    _grid.Children.Clear();
+
+                    if (apps.Count == 0)
+                    {
+                        _grid.Children.Add(new TextBlock
+                        {
+                            Text = "Nenhum app em segundo plano.",
+                            FontSize = 11.5,
+                            Foreground = _subBrush,
+                            Margin = new Thickness(4)
+                        });
+                        return;
+                    }
+
+                    foreach (TrayAppInfo app in apps)
+                    {
+                        TrayAppInfo captured = app;
+                        Border cell = new Border
+                        {
+                            Width = 40,
+                            Height = 40,
+                            CornerRadius = new CornerRadius(9),
+                            Margin = new Thickness(1),
+                            Background = Brushes.Transparent,
+                            Cursor = Cursors.Hand,
+                            ToolTip = captured.Name
+                        };
+
+                        cell.MouseEnter += delegate { cell.Background = _hoverBrush; };
+                        cell.MouseLeave += delegate { cell.Background = Brushes.Transparent; };
+
+                        Image img = new Image
+                        {
+                            Width = 22,
+                            Height = 22,
+                            Stretch = Stretch.Uniform,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Source = IconExtractor.GetIconForPath(captured.ExecutablePath, captured.MainWindowHandle)
+                        };
+                        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                        cell.Child = img;
+
+                        cell.MouseLeftButtonUp += delegate { ActivateTrayApp(captured); };
+
+                        ContextMenu cm = new ContextMenu();
+                        MenuItem openMi = new MenuItem { Header = "Abrir " + captured.Name };
+                        openMi.Click += delegate { ActivateTrayApp(captured); };
+                        MenuItem folderMi = new MenuItem { Header = "Abrir local do arquivo" };
+                        folderMi.Click += delegate
+                        {
+                            try { Process.Start("explorer.exe", "/select,\"" + captured.ExecutablePath + "\""); } catch { }
+                            Close();
+                        };
+                        MenuItem killMi = new MenuItem { Header = "Encerrar processo" };
+                        killMi.Click += delegate
+                        {
+                            try
+                            {
+                                Process proc = Process.GetProcessById(captured.ProcessId);
+                                proc.Kill();
+                            }
+                            catch { }
+                            LoadTrayAppsAsync();
+                        };
+                        cm.Items.Add(openMi);
+                        cm.Items.Add(folderMi);
+                        cm.Items.Add(new Separator());
+                        cm.Items.Add(killMi);
+                        cell.ContextMenu = cm;
+
+                        _grid.Children.Add(cell);
+                    }
+                }));
+            });
+        }
+
+        private void ActivateTrayApp(TrayAppInfo app)
+        {
+            Close();
+            string exeName = System.IO.Path.GetFileName(app.ExecutablePath);
+            if (string.Equals(exeName, "MyDock.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                _dock.OpenSettings();
+                return;
+            }
+            if (string.Equals(exeName, "SecurityHealthSystray.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                try { Process.Start(new ProcessStartInfo("windowsdefender:") { UseShellExecute = true }); } catch { }
+                return;
+            }
+            if (app.MainWindowHandle != IntPtr.Zero)
+            {
+                Win32Interop.FocusOrToggleWindow(app.MainWindowHandle);
+                return;
+            }
+            try
+            {
+                Process.Start(new ProcessStartInfo(app.ExecutablePath) { UseShellExecute = true });
+            }
+            catch { }
+        }
+    }
+}
