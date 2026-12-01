@@ -178,7 +178,7 @@ namespace MyDock
                 }
 
                 IntPtr topHwnd = _topBar != null ? _topBar.Hwnd : IntPtr.Zero;
-                bool isFs = Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd);
+                bool isFs = _config.AutoHideOnFullscreen && Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd);
                 if (isFs != _hiddenForFullscreen)
                 {
                     _hiddenForFullscreen = isFs;

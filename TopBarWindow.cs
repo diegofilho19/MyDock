@@ -45,6 +45,7 @@ namespace MyDock
         private ControlCenterPopupWindow _controlPopup = null;
         private SystemMonitorPopupWindow _monitorPopup = null;
         private TrayOverflowPopupWindow _trayPopup = null;
+        private SystemMenuPopupWindow _sysMenuPopup = null;
 
         public IntPtr Hwnd { get { return _hwnd; } }
 
@@ -81,13 +82,7 @@ namespace MyDock
             };
 
             _logoBtn = CreateTopButton("Menu MyDock");
-            ContextMenu sysMenu = BuildSystemMenu();
-            _logoBtn.Click += delegate
-            {
-                sysMenu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-                sysMenu.PlacementTarget = _logoBtn;
-                sysMenu.IsOpen = true;
-            };
+            _logoBtn.Click += delegate { ToggleSystemMenuPopup(); };
             leftPanel.Children.Add(_logoBtn);
 
             _searchBtn = CreateTopButton("Pesquisar (Win+S)");
@@ -326,12 +321,28 @@ namespace MyDock
             _trayPopup.Show();
         }
 
+        private void ToggleSystemMenuPopup()
+        {
+            if (_sysMenuPopup != null && _sysMenuPopup.IsVisible)
+            {
+                _sysMenuPopup.SafeClose();
+                _sysMenuPopup = null;
+                return;
+            }
+            CloseOtherPopups();
+
+            _sysMenuPopup = new SystemMenuPopupWindow(_config, _dock, 6, Top + Height);
+            _sysMenuPopup.Closed += delegate { _sysMenuPopup = null; };
+            _sysMenuPopup.Show();
+        }
+
         private void CloseOtherPopups()
         {
             if (_calendarPopup != null) { _calendarPopup.SafeClose(); _calendarPopup = null; }
             if (_controlPopup != null) { _controlPopup.SafeClose(); _controlPopup = null; }
             if (_monitorPopup != null) { _monitorPopup.SafeClose(); _monitorPopup = null; }
             if (_trayPopup != null) { _trayPopup.SafeClose(); _trayPopup = null; }
+            if (_sysMenuPopup != null) { _sysMenuPopup.SafeClose(); _sysMenuPopup = null; }
         }
 
         private ContextMenu BuildSystemMenu()
@@ -449,6 +460,22 @@ namespace MyDock
             _searchBtn.Content = VectorIcons.CreateSearchIcon(_currentFg);
             _trayBtn.Content = VectorIcons.CreateChevronDownIcon(_currentFg);
 
+            // Apply TopBar visibility & height settings live
+            _searchBtn.Visibility = _config.TopBarShowSearch ? Visibility.Visible : Visibility.Collapsed;
+            _trayBtn.Visibility = _config.TopBarShowTrayChevron ? Visibility.Visible : Visibility.Collapsed;
+            _hwBtn.Visibility = _config.TopBarShowHardware ? Visibility.Visible : Visibility.Collapsed;
+
+            int desiredH = Math.Max(26, Math.Min(42, (int)Math.Round(_config.TopBarHeight)));
+            if ((int)Math.Round(Height) != desiredH)
+            {
+                Height = desiredH;
+                if (_appBarRegistered)
+                {
+                    UnregisterAppBar();
+                    RegisterAppBar();
+                }
+            }
+
             UpdateStatus();
         }
 
@@ -474,7 +501,7 @@ namespace MyDock
             // Centered clock in Portuguese
             DateTime now = DateTime.Now;
             CultureInfo pt = new CultureInfo("pt-BR");
-            _clockText.Text = now.ToString("ddd, dd MMM  HH:mm", pt);
+            _clockText.Text = now.ToString(_config.TopBarShowSeconds ? "ddd, dd MMM  HH:mm:ss" : "ddd, dd MMM  HH:mm", pt);
 
             // Active app name
             string app = Win32Interop.GetForegroundAppName(_hwnd, new WindowInteropHelper(_dock).Handle);
@@ -537,14 +564,15 @@ namespace MyDock
 
                 Win32Interop.SHAppBarMessage(Win32Interop.ABM_NEW, ref abd);
 
+                int barH = Math.Max(26, Math.Min(42, (int)Math.Round(_config.TopBarHeight)));
                 abd.uEdge = Win32Interop.ABE_TOP;
                 abd.rc.Left = 0;
                 abd.rc.Top = 0;
                 abd.rc.Right = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiX);
-                abd.rc.Bottom = (int)Math.Round(BarHeight * dpiY);
+                abd.rc.Bottom = (int)Math.Round(barH * dpiY);
 
                 Win32Interop.SHAppBarMessage(Win32Interop.ABM_QUERYPOS, ref abd);
-                abd.rc.Bottom = abd.rc.Top + (int)Math.Round(BarHeight * dpiY);
+                abd.rc.Bottom = abd.rc.Top + (int)Math.Round(barH * dpiY);
                 Win32Interop.SHAppBarMessage(Win32Interop.ABM_SETPOS, ref abd);
 
                 Left = abd.rc.Left / dpiX;

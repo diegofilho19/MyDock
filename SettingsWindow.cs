@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using Microsoft.Win32;
 
 namespace MyDock
@@ -12,18 +15,26 @@ namespace MyDock
         private readonly DockConfig _config;
         private readonly DockWindow _dock;
 
+        private readonly Brush _cardBrush = new SolidColorBrush(Color.FromArgb(225, 34, 37, 46));
+        private readonly Brush _cardBorder = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+        private readonly Brush _fgBrush = Brushes.White;
+        private readonly Brush _subBrush = new SolidColorBrush(Color.FromRgb(158, 165, 180));
+        private readonly Brush _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
+        private readonly Dictionary<string, Border> _themeButtons = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+
         public SettingsWindow(DockConfig config, DockWindow dock)
         {
             _config = config;
             _dock = dock;
 
             Title = "Configurações do MyDock";
-            Width = 440;
-            Height = 560;
+            Width = 520;
+            Height = 640;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize;
-            Background = new SolidColorBrush(Color.FromRgb(26, 27, 32));
-            Foreground = Brushes.White;
             FontFamily = new FontFamily("Segoe UI");
             VectorIcons.ApplyModernScrollBar(this, false);
 
@@ -37,18 +48,71 @@ namespace MyDock
             }
             catch { }
 
-            ScrollViewer scroll = new ScrollViewer();
-            scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-            scroll.Padding = new Thickness(22);
-
-            StackPanel root = new StackPanel();
-
-            StackPanel headerRow = new StackPanel
+            Border shell = new Border
             {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 0, 16)
+                Background = new SolidColorBrush(Color.FromArgb(248, 20, 22, 28)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Margin = new Thickness(10),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 26, ShadowDepth = 8, Opacity = 0.58 }
             };
+
+            DockPanel frame = new DockPanel();
+
+            // Custom draggable Title Bar
+            Border titleBar = new Border
+            {
+                Background = Brushes.Transparent,
+                Padding = new Thickness(18, 14, 14, 12),
+                BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255))
+            };
+            titleBar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (e.ChangedButton == MouseButton.Left) DragMove();
+            };
+
+            DockPanel titleRow = new DockPanel();
+
+            // Close button
+            Border closeBtn = new Border
+            {
+                Width = 28,
+                Height = 28,
+                CornerRadius = new CornerRadius(8),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                ToolTip = "Fechar",
+                Child = new TextBlock
+                {
+                    Text = "✕",
+                    FontSize = 13,
+                    Foreground = _subBrush,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            closeBtn.MouseEnter += delegate
+            {
+                closeBtn.Background = new SolidColorBrush(Color.FromArgb(75, 239, 68, 68));
+                ((TextBlock)closeBtn.Child).Foreground = Brushes.White;
+            };
+            closeBtn.MouseLeave += delegate
+            {
+                closeBtn.Background = Brushes.Transparent;
+                ((TextBlock)closeBtn.Child).Foreground = _subBrush;
+            };
+            closeBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Close();
+            };
+            DockPanel.SetDock(closeBtn, Dock.Right);
+            titleRow.Children.Add(closeBtn);
+
+            // Logo + Title
+            StackPanel brand = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             try
             {
                 string logoPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logo.png");
@@ -57,180 +121,314 @@ namespace MyDock
                     Image logoImg = new Image
                     {
                         Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(logoPath, UriKind.Absolute)),
-                        Width = 30,
-                        Height = 30,
+                        Width = 28,
+                        Height = 28,
                         Margin = new Thickness(0, 0, 10, 0),
                         VerticalAlignment = VerticalAlignment.Center
                     };
                     RenderOptions.SetBitmapScalingMode(logoImg, BitmapScalingMode.HighQuality);
-                    headerRow.Children.Add(logoImg);
+                    brand.Children.Add(logoImg);
                 }
             }
             catch { }
 
-            TextBlock title = new TextBlock
+            StackPanel titleTexts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            titleTexts.Children.Add(new TextBlock
             {
-                Text = "MyDock — Personalização",
-                FontSize = 20,
+                Text = "MyDock",
+                FontSize = 15.5,
                 FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                Foreground = Brushes.White
+                Foreground = _fgBrush
+            });
+            titleTexts.Children.Add(new TextBlock
+            {
+                Text = "Personalização da Dock e Barra Superior",
+                FontSize = 11,
+                Foreground = _subBrush
+            });
+            brand.Children.Add(titleTexts);
+            titleRow.Children.Add(brand);
+
+            titleBar.Child = titleRow;
+            DockPanel.SetDock(titleBar, Dock.Top);
+            frame.Children.Add(titleBar);
+
+            // Scrollable content area
+            ScrollViewer scroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Padding = new Thickness(18, 14, 18, 18)
             };
-            headerRow.Children.Add(title);
-            root.Children.Add(headerRow);
 
-            // Icon size slider
-            AddSlider(root, "Tamanho dos ícones", 32, 72, _config.IconSize, "px", delegate(double v)
-            {
-                _config.IconSize = Math.Round(v);
-                _config.Save();
-                _dock.ApplyConfig();
-            });
+            StackPanel content = new StackPanel();
 
-            // Magnification slider
-            AddSlider(root, "Zoom ao passar o mouse", 1.0, 2.0, _config.MagnificationScale, "x", delegate(double v)
-            {
-                _config.MagnificationScale = Math.Round(v, 2);
-                _config.Save();
-            });
-
-            // Bottom margin slider
-            AddSlider(root, "Margem inferior", 0, 40, _config.BottomMargin, "px", delegate(double v)
-            {
-                _config.BottomMargin = Math.Round(v);
-                _config.Save();
-                _dock.PositionWindow();
-            });
-
-            // Background opacity slider
-            AddSlider(root, "Opacidade do fundo", 0.25, 0.98, _config.BackgroundOpacity, "", delegate(double v)
+            // SECTION 1: APARÊNCIA & TEMA
+            StackPanel appearanceCard = CreateSectionCard(content, "Aparência e Tema");
+            AddThemeSelector(appearanceCard);
+            AddSlider(appearanceCard, "Opacidade do fundo", 0.25, 0.98, _config.BackgroundOpacity, "%", true, delegate(double v)
             {
                 _config.BackgroundOpacity = Math.Round(v, 2);
                 _config.Save();
                 _dock.ApplyConfig();
             });
 
-            // Theme picker
-            TextBlock themeLabel = new TextBlock
-            {
-                Text = "Tema visual",
-                Margin = new Thickness(0, 8, 0, 6),
-                Foreground = new SolidColorBrush(Color.FromRgb(200, 205, 215))
-            };
-            root.Children.Add(themeLabel);
-
-            ComboBox themeBox = new ComboBox
-            {
-                Height = 32,
-                Margin = new Thickness(0, 0, 0, 14)
-            };
-            themeBox.Items.Add("Dark");
-            themeBox.Items.Add("Midnight");
-            themeBox.Items.Add("Light");
-            themeBox.SelectedItem = _config.Theme;
-            if (themeBox.SelectedIndex < 0) themeBox.SelectedIndex = 0;
-            themeBox.SelectionChanged += delegate
-            {
-                string sel = themeBox.SelectedItem as string;
-                if (!string.IsNullOrEmpty(sel))
-                {
-                    _config.Theme = sel;
-                    _config.Save();
-                    _dock.ApplyConfig();
-                }
-            };
-            root.Children.Add(themeBox);
-
-            // Checkboxes
-            AddCheckBox(root, "Mostrar aplicativos abertos na Dock", _config.ShowRunningApps, delegate(bool v)
-            {
-                _config.ShowRunningApps = v;
-                _config.Save();
-                _dock.RefreshDockItems(true);
-            });
-
-            AddCheckBox(root, "Auto-ocultar Dock (revela ao encostar o mouse embaixo)", _config.AutoHide, delegate(bool v)
-            {
-                _config.AutoHide = v;
-                _config.Save();
-            });
-
-            AddCheckBox(root, "Mostrar Barra Superior estilo macOS (relógio, Wi-Fi, Iniciar)", _config.ShowTopBar, delegate(bool v)
+            // SECTION 2: BARRA SUPERIOR (TOP BAR)
+            StackPanel topBarCard = CreateSectionCard(content, "Barra Superior (Top Bar)");
+            AddToggleSwitch(topBarCard, "Mostrar Barra Superior", "Exibe a barra fixa estilo macOS no topo da tela", _config.ShowTopBar, delegate(bool v)
             {
                 _config.ShowTopBar = v;
                 _config.Save();
                 _dock.ApplyConfig();
             });
-
-            AddCheckBox(root, "Ocultar Barra de Tarefas do Windows (restaura ao sair)", _config.HideWindowsTaskbar, delegate(bool v)
+            AddSlider(topBarCard, "Altura da Barra Superior", 26, 40, _config.TopBarHeight, "px", false, delegate(double v)
             {
-                _config.HideWindowsTaskbar = v;
+                _config.TopBarHeight = Math.Round(v);
                 _config.Save();
                 _dock.ApplyConfig();
             });
-
-            AddCheckBox(root, "Iniciar MyDock junto com o Windows", _config.StartWithWindows, delegate(bool v)
+            AddToggleSwitch(topBarCard, "Indicador CPU · RAM", "Mostra uso em tempo real e Monitor do Sistema ao clicar", _config.TopBarShowHardware, delegate(bool v)
             {
-                _config.StartWithWindows = v;
+                _config.TopBarShowHardware = v;
                 _config.Save();
-                DockConfig.ApplyStartupSetting(v);
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(topBarCard, "Bandeja de apps ocultos (⌄)", "Exibe a setinha de aplicativos em segundo plano", _config.TopBarShowTrayChevron, delegate(bool v)
+            {
+                _config.TopBarShowTrayChevron = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(topBarCard, "Ícone de Busca (🔍)", "Atalho rápido para a pesquisa do Windows", _config.TopBarShowSearch, delegate(bool v)
+            {
+                _config.TopBarShowSearch = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(topBarCard, "Mostrar segundos no relógio", "Exibe HH:mm:ss no relógio centralizado", _config.TopBarShowSeconds, delegate(bool v)
+            {
+                _config.TopBarShowSeconds = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(topBarCard, "Ocultar em tela cheia", "Esconde a Barra Superior e a Dock em vídeos e jogos", _config.AutoHideOnFullscreen, delegate(bool v)
+            {
+                _config.AutoHideOnFullscreen = v;
+                _config.Save();
             });
 
-            // Add app button
-            Button addAppBtn = new Button
+            // SECTION 3: DOCK INFERIOR
+            StackPanel dockCard = CreateSectionCard(content, "Dock Inferior");
+            AddSlider(dockCard, "Tamanho dos ícones", 32, 72, _config.IconSize, "px", false, delegate(double v)
             {
-                Content = "+ Adicionar aplicativo ou atalho à Dock",
-                Height = 36,
-                Margin = new Thickness(0, 14, 0, 8),
-                Background = new SolidColorBrush(Color.FromRgb(45, 110, 230)),
-                Foreground = Brushes.White,
-                BorderThickness = new Thickness(0),
-                Cursor = System.Windows.Input.Cursors.Hand
+                _config.IconSize = Math.Round(v);
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddSlider(dockCard, "Zoom ao passar o mouse", 1.0, 2.0, _config.MagnificationScale, "x", false, delegate(double v)
+            {
+                _config.MagnificationScale = Math.Round(v, 2);
+                _config.Save();
+            });
+            AddSlider(dockCard, "Margem inferior", 0, 40, _config.BottomMargin, "px", false, delegate(double v)
+            {
+                _config.BottomMargin = Math.Round(v);
+                _config.Save();
+                _dock.PositionWindow();
+            });
+            AddToggleSwitch(dockCard, "Mostrar aplicativos abertos", "Exibe janelas em execução com indicador abaixo do ícone", _config.ShowRunningApps, delegate(bool v)
+            {
+                _config.ShowRunningApps = v;
+                _config.Save();
+                _dock.RefreshDockItems(true);
+            });
+            AddToggleSwitch(dockCard, "Auto-ocultar Dock", "Revela a Dock ao encostar o mouse na borda inferior", _config.AutoHide, delegate(bool v)
+            {
+                _config.AutoHide = v;
+                _config.Save();
+            });
+
+            Border addAppBtn = new Border
+            {
+                Background = _accentBrush,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 8, 0, 2),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = "+ Adicionar aplicativo ou atalho à Dock",
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
             };
-            addAppBtn.Click += delegate
+            addAppBtn.MouseLeftButtonUp += delegate
             {
                 OpenFileDialog dlg = new OpenFileDialog();
                 dlg.Filter = "Aplicativos e Atalhos (*.exe;*.lnk)|*.exe;*.lnk|Todos os arquivos (*.*)|*.*";
                 dlg.Title = "Escolha um aplicativo para fixar na Dock";
                 if (dlg.ShowDialog() == true)
                 {
-                    string target;
-                    string args;
-                    string name;
+                    string target, args, name;
                     IconExtractor.ResolveShortcut(dlg.FileName, out target, out args, out name);
                     _config.PinnedApps.Add(new PinnedApp(name, target, args));
                     _config.Save();
                     _dock.RefreshDockItems(true);
                 }
             };
-            root.Children.Add(addAppBtn);
+            dockCard.Children.Add(addAppBtn);
+
+            // SECTION 4: SISTEMA
+            StackPanel sysCard = CreateSectionCard(content, "Sistema");
+            AddToggleSwitch(sysCard, "Ocultar Barra de Tarefas do Windows", "Usa apenas o MyDock (restaura automaticamente ao sair)", _config.HideWindowsTaskbar, delegate(bool v)
+            {
+                _config.HideWindowsTaskbar = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(sysCard, "Iniciar com o Windows", "Abre o MyDock automaticamente ao ligar o PC", _config.StartWithWindows, delegate(bool v)
+            {
+                _config.StartWithWindows = v;
+                _config.Save();
+                DockConfig.ApplyStartupSetting(v);
+            });
 
             TextBlock tip = new TextBlock
             {
-                Text = "Dica: você também pode arrastar qualquer atalho (.lnk) ou programa (.exe) direto para cima da Dock para fixar.",
+                Text = "Dica: arraste qualquer atalho (.lnk) ou programa (.exe) direto para cima da Dock para fixar.",
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 11.5,
-                Foreground = new SolidColorBrush(Color.FromRgb(150, 156, 170)),
-                Margin = new Thickness(0, 6, 0, 0)
+                Foreground = _subBrush,
+                Margin = new Thickness(4, 2, 4, 4)
             };
-            root.Children.Add(tip);
+            content.Children.Add(tip);
 
-            scroll.Content = root;
-            Content = scroll;
+            scroll.Content = content;
+            frame.Children.Add(scroll);
+
+            shell.Child = frame;
+            Content = shell;
+
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) Close();
+            };
         }
 
-        private void AddSlider(StackPanel parent, string label, double min, double max, double initial, string suffix, Action<double> onChanged)
+        private StackPanel CreateSectionCard(StackPanel parent, string sectionTitle)
+        {
+            TextBlock hdr = new TextBlock
+            {
+                Text = sectionTitle.ToUpperInvariant(),
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _subBrush,
+                Margin = new Thickness(4, 4, 0, 6)
+            };
+            parent.Children.Add(hdr);
+
+            StackPanel inner = new StackPanel();
+            Border card = new Border
+            {
+                Background = _cardBrush,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(0, 0, 0, 14),
+                Child = inner
+            };
+            parent.Children.Add(card);
+            return inner;
+        }
+
+        private void AddThemeSelector(StackPanel parent)
+        {
+            TextBlock lbl = new TextBlock
+            {
+                Text = "Tema visual",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            parent.Children.Add(lbl);
+
+            Grid g = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            string[] themes = new string[] { "Dark", "Midnight", "Light" };
+            string[] labels = new string[] { "Escuro", "Meia-noite", "Claro" };
+
+            for (int i = 0; i < themes.Length; i++)
+            {
+                string themeKey = themes[i];
+                Border pill = new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(8, 7, 8, 7),
+                    BorderThickness = new Thickness(1.2),
+                    Cursor = Cursors.Hand,
+                    Child = new TextBlock
+                    {
+                        Text = labels[i],
+                        FontSize = 12,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    }
+                };
+                pill.MouseLeftButtonUp += delegate
+                {
+                    _config.Theme = themeKey;
+                    _config.Save();
+                    _dock.ApplyConfig();
+                    RefreshThemeButtons();
+                };
+                _themeButtons[themeKey] = pill;
+                Grid.SetColumn(pill, i * 2);
+                g.Children.Add(pill);
+            }
+
+            RefreshThemeButtons();
+            parent.Children.Add(g);
+        }
+
+        private void RefreshThemeButtons()
+        {
+            foreach (KeyValuePair<string, Border> kvp in _themeButtons)
+            {
+                bool active = string.Equals(kvp.Key, _config.Theme, StringComparison.OrdinalIgnoreCase);
+                kvp.Value.Background = active
+                    ? new SolidColorBrush(Color.FromArgb(65, 56, 130, 246))
+                    : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+                kvp.Value.BorderBrush = active
+                    ? _accentBrush
+                    : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+            }
+        }
+
+        private void AddSlider(StackPanel parent, string label, double min, double max, double initial, string suffix, bool isPercentRatio, Action<double> onChanged)
         {
             DockPanel header = new DockPanel { Margin = new Thickness(0, 4, 0, 2) };
             TextBlock lbl = new TextBlock
             {
                 Text = label,
-                Foreground = new SolidColorBrush(Color.FromRgb(200, 205, 215))
+                FontSize = 12.5,
+                Foreground = _fgBrush
             };
             TextBlock valText = new TextBlock
             {
-                Text = FormatValue(initial, suffix),
-                Foreground = Brushes.White,
+                Text = FormatValue(initial, suffix, isPercentRatio),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _subBrush,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
             DockPanel.SetDock(valText, Dock.Right);
@@ -242,36 +440,79 @@ namespace MyDock
             {
                 Minimum = min,
                 Maximum = max,
-                Value = initial,
-                Margin = new Thickness(0, 0, 0, 10)
+                Value = Math.Max(min, Math.Min(max, initial)),
+                Margin = new Thickness(0, 2, 0, 10)
             };
             slider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
             {
-                valText.Text = FormatValue(e.NewValue, suffix);
+                valText.Text = FormatValue(e.NewValue, suffix, isPercentRatio);
                 onChanged(e.NewValue);
             };
             parent.Children.Add(slider);
         }
 
-        private string FormatValue(double val, string suffix)
+        private string FormatValue(double val, string suffix, bool isPercentRatio)
         {
-            if (suffix == "x" || suffix == "")
-                return string.Format("{0:0.00}{1}", val, suffix);
+            if (isPercentRatio) return Math.Round(val * 100) + "%";
+            if (suffix == "x") return string.Format("{0:0.00}x", val);
             return string.Format("{0:0}{1}", Math.Round(val), suffix);
         }
 
-        private void AddCheckBox(StackPanel parent, string text, bool initial, Action<bool> onChanged)
+        private void AddToggleSwitch(StackPanel parent, string title, string subtitle, bool initial, Action<bool> onChanged)
         {
-            CheckBox cb = new CheckBox
+            bool state = initial;
+            DockPanel row = new DockPanel
             {
-                Content = text,
-                IsChecked = initial,
-                Foreground = Brushes.White,
-                Margin = new Thickness(0, 6, 0, 6)
+                Margin = new Thickness(0, 6, 0, 6),
+                Cursor = Cursors.Hand,
+                Background = Brushes.Transparent
             };
-            cb.Checked += delegate { onChanged(true); };
-            cb.Unchecked += delegate { onChanged(false); };
-            parent.Children.Add(cb);
+
+            // Modern pill toggle switch
+            Border track = new Border
+            {
+                Width = 40,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                VerticalAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(2),
+                Margin = new Thickness(12, 0, 0, 0)
+            };
+            Border knob = new Border
+            {
+                Width = 18,
+                Height = 18,
+                CornerRadius = new CornerRadius(9),
+                Background = Brushes.White
+            };
+            track.Child = knob;
+
+            Action updateVisual = delegate
+            {
+                track.Background = state ? _accentBrush : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
+                knob.HorizontalAlignment = state ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            };
+            updateVisual();
+
+            DockPanel.SetDock(track, Dock.Right);
+            row.Children.Add(track);
+
+            StackPanel texts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            texts.Children.Add(new TextBlock { Text = title, FontSize = 12.5, Foreground = _fgBrush });
+            if (!string.IsNullOrEmpty(subtitle))
+            {
+                texts.Children.Add(new TextBlock { Text = subtitle, FontSize = 11, Foreground = _subBrush, TextWrapping = TextWrapping.Wrap });
+            }
+            row.Children.Add(texts);
+
+            row.MouseLeftButtonUp += delegate
+            {
+                state = !state;
+                updateVisual();
+                onChanged(state);
+            };
+
+            parent.Children.Add(row);
         }
     }
 }

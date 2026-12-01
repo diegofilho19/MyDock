@@ -71,6 +71,11 @@ namespace MyDock
                 15, brush, true);
         }
 
+        public static UIElement CreatePowerIcon(Brush brush)
+        {
+            return CreatePathIcon("M12,3 V12 M17.6,6.4 A8,8 0 1,1 6.4,6.4", 15, brush, true);
+        }
+
         public static void ApplyModernScrollBar(FrameworkElement target, bool isLight)
         {
             try
@@ -389,6 +394,7 @@ namespace MyDock
 
         private readonly Border _audioDrawer;
         private readonly StackPanel _audioListPanel;
+        private readonly Border _powerDrawer;
         private readonly TextBlock _audioDeviceLabel;
         private readonly Slider _volSlider;
         private readonly TextBlock _volPctText;
@@ -760,18 +766,41 @@ namespace MyDock
                 root.Children.Add(batCard);
             }
 
-            // 5. Footer buttons
+            // 5. Expandable Power Options Drawer
+            _powerDrawer = BuildPowerDrawer();
+            root.Children.Add(_powerDrawer);
+
+            // 6. Footer buttons (MyDock Settings, Windows Settings, Power)
             Grid footer = new Grid();
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(40) });
 
-            Button myDockBtn = CreateFooterBtn("Config. MyDock", _cardBrush, _fgBrush, delegate { Close(); _dock.OpenSettings(); });
-            Button winCfgBtn = CreateFooterBtn("Config. Windows", _cardBrush, _fgBrush, delegate { Close(); OpenUri("ms-settings:"); });
+            Button myDockBtn = CreateFooterBtn("Config. MyDock", _cardBrush, _fgBrush, delegate { SafeClose(); _dock.OpenSettings(); });
+            Button winCfgBtn = CreateFooterBtn("Config. Windows", _cardBrush, _fgBrush, delegate { SafeClose(); OpenUri("ms-settings:"); });
+
+            Brush powerDangerFg = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+            Border powerBtn = new Border
+            {
+                Height = 32,
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(10),
+                Cursor = Cursors.Hand,
+                ToolTip = "Energia (Desligar, Reiniciar, Suspender, Bloquear)",
+                Child = VectorIcons.CreatePowerIcon(powerDangerFg)
+            };
+            powerBtn.MouseEnter += delegate { powerBtn.Background = new SolidColorBrush(Color.FromArgb(65, 239, 68, 68)); };
+            powerBtn.MouseLeave += delegate { powerBtn.Background = _cardBrush; };
+            powerBtn.MouseLeftButtonUp += delegate { ToggleDrawer(_powerDrawer, delegate { }); };
+
             Grid.SetColumn(myDockBtn, 0);
             Grid.SetColumn(winCfgBtn, 2);
+            Grid.SetColumn(powerBtn, 4);
             footer.Children.Add(myDockBtn);
             footer.Children.Add(winCfgBtn);
+            footer.Children.Add(powerBtn);
             root.Children.Add(footer);
 
             scroller.Content = root;
@@ -801,12 +830,134 @@ namespace MyDock
             _wifiDrawer.Visibility = Visibility.Collapsed;
             _btDrawer.Visibility = Visibility.Collapsed;
             _audioDrawer.Visibility = Visibility.Collapsed;
+            if (_powerDrawer != null) _powerDrawer.Visibility = Visibility.Collapsed;
 
             if (willOpen)
             {
                 drawer.Visibility = Visibility.Visible;
                 loadAction();
             }
+        }
+
+        private Border BuildPowerDrawer()
+        {
+            Border container = new Border
+            {
+                Visibility = Visibility.Collapsed,
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 10, 10, 8),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+
+            StackPanel sp = new StackPanel();
+            sp.Children.Add(new TextBlock
+            {
+                Text = "Opções de Energia",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                Margin = new Thickness(6, 0, 0, 6)
+            });
+
+            Brush dangerFg = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+            Brush dangerHover = new SolidColorBrush(Color.FromArgb(55, 239, 68, 68));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePathIcon("M7,11 V7 A5,5 0 0,1 17,7 V11 M5,11 H19 V20 H5 Z", 14, _fgBrush, true),
+                "Bloquear", _fgBrush, _hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    try { Process.Start("rundll32.exe", "user32.dll,LockWorkStation"); } catch { }
+                }));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePathIcon("M21,12.8 A9,9 0 1,1 11.2,3 A7,7 0 0,0 21,12.8 Z", 14, _fgBrush, true),
+                "Suspender", _fgBrush, _hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    try { System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Suspend, false, false); } catch { }
+                }));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePathIcon("M12,2 V6 M12,18 V22 M4.9,4.9 L7.8,7.8 M16.2,16.2 L19.1,19.1 M2,12 H6 M18,12 H22 M4.9,19.1 L7.8,16.2 M16.2,7.8 L19.1,4.9", 14, _fgBrush, true),
+                "Hibernar", _fgBrush, _hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    try { System.Windows.Forms.Application.SetSuspendState(System.Windows.Forms.PowerState.Hibernate, false, false); } catch { }
+                }));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePathIcon("M9,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H9 M16,17 L21,12 L16,7 M21,12 H9", 14, _fgBrush, true),
+                "Sair da conta", _fgBrush, _hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    Win32Interop.SetTaskbarVisibility(true);
+                    try { Process.Start(new ProcessStartInfo("shutdown", "/l") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+                }));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePathIcon("M21,12 A9,9 0 1,1 18.4,5.6 M21,4 V9 H16", 14, _fgBrush, true),
+                "Reiniciar", _fgBrush, _hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    Win32Interop.SetTaskbarVisibility(true);
+                    try { Process.Start(new ProcessStartInfo("shutdown", "/r /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+                }));
+
+            sp.Children.Add(CreatePowerRow(
+                VectorIcons.CreatePowerIcon(dangerFg),
+                "Desligar", dangerFg, dangerHover,
+                delegate
+                {
+                    SafeClose();
+                    Win32Interop.SetTaskbarVisibility(true);
+                    try { Process.Start(new ProcessStartInfo("shutdown", "/s /t 0") { CreateNoWindow = true, UseShellExecute = false }); } catch { }
+                }));
+
+            container.Child = sp;
+            return container;
+        }
+
+        private Border CreatePowerRow(UIElement icon, string text, Brush fg, Brush hoverBg, Action onClick)
+        {
+            Border row = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(8, 7, 8, 7),
+                Margin = new Thickness(0, 1, 0, 1),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+            DockPanel dp = new DockPanel();
+            Border iconWrap = new Border
+            {
+                Width = 18,
+                Height = 18,
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon
+            };
+            DockPanel.SetDock(iconWrap, Dock.Left);
+            TextBlock lbl = new TextBlock
+            {
+                Text = text,
+                FontSize = 12.5,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            dp.Children.Add(iconWrap);
+            dp.Children.Add(lbl);
+            row.Child = dp;
+            row.MouseEnter += delegate { row.Background = hoverBg; };
+            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
+            row.MouseLeftButtonUp += delegate { onClick(); };
+            return row;
         }
 
         private Border CreateSplitRadioTile(
@@ -2321,6 +2472,213 @@ namespace MyDock
                 Process.Start(new ProcessStartInfo(app.ExecutablePath) { UseShellExecute = true });
             }
             catch { }
+        }
+    }
+
+    public class SystemMenuPopupWindow : Window
+    {
+        private bool _isClosing = false;
+
+        public void SafeClose()
+        {
+            if (_isClosing) return;
+            _isClosing = true;
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                try { Close(); } catch { }
+            }));
+        }
+
+        public SystemMenuPopupWindow(DockConfig config, DockWindow dock, double leftX, double topY)
+        {
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = true;
+            Background = Brushes.Transparent;
+            Topmost = true;
+            ShowInTaskbar = false;
+            ResizeMode = ResizeMode.NoResize;
+            Width = 264;
+            SizeToContent = SizeToContent.Height;
+
+            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            VectorIcons.ApplyModernScrollBar(this, isLight);
+
+            Brush bgBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
+                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
+            Brush hoverBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(28, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+            Brush dangerHoverBrush = new SolidColorBrush(Color.FromArgb(55, 239, 68, 68));
+            Brush borderBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
+            Brush divBrush = isLight
+                ? new SolidColorBrush(Color.FromArgb(30, 0, 0, 0))
+                : new SolidColorBrush(Color.FromArgb(35, 255, 255, 255));
+            Brush fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            Brush dangerFg = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+
+            StackPanel root = new StackPanel();
+
+            // Header with MyDock logo
+            StackPanel header = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 4, 8, 8)
+            };
+            try
+            {
+                string logoPath = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logo.png");
+                if (System.IO.File.Exists(logoPath))
+                {
+                    Image logoImg = new Image
+                    {
+                        Source = new System.Windows.Media.Imaging.BitmapImage(new Uri(logoPath, UriKind.Absolute)),
+                        Width = 20,
+                        Height = 20,
+                        Margin = new Thickness(0, 0, 8, 0),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    RenderOptions.SetBitmapScalingMode(logoImg, BitmapScalingMode.HighQuality);
+                    header.Children.Add(logoImg);
+                }
+            }
+            catch { }
+
+            header.Children.Add(new TextBlock
+            {
+                Text = "MyDock",
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 13,
+                Foreground = fgBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            root.Children.Add(header);
+
+            root.Children.Add(new Border { Height = 1, Background = divBrush, Margin = new Thickness(4, 0, 4, 6) });
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreateLogoIcon(fgBrush),
+                "Abrir Menu Iniciar do Windows",
+                fgBrush, hoverBrush,
+                delegate { SafeClose(); Win32Interop.SendWinKey(); }));
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreatePathIcon("M12,15 A3,3 0 1,0 12,9 A3,3 0 1,0 12,15 M19.4,15 A1.6,1.6 0 0,0 19.7,16.8 L19.8,16.9 A2,2 0 1,1 16.9,19.8 L16.8,19.7 A1.6,1.6 0 0,0 15,19.4 A1.6,1.6 0 0,0 14,20.9 V21 A2,2 0 1,1 10,21 V20.9 A1.6,1.6 0 0,0 9,19.4 A1.6,1.6 0 0,0 7.2,19.7 L7.1,19.8 A2,2 0 1,1 4.2,16.9 L4.3,16.8 A1.6,1.6 0 0,0 4.6,15 A1.6,1.6 0 0,0 3.1,14 H3 A2,2 0 1,1 3,10 H3.1 A1.6,1.6 0 0,0 4.6,9 A1.6,1.6 0 0,0 4.3,7.2 L4.2,7.1 A2,2 0 1,1 7.1,4.2 L7.2,4.3 A1.6,1.6 0 0,0 9,4.6 A1.6,1.6 0 0,0 10,3.1 V3 A2,2 0 1,1 14,3 V3.1 A1.6,1.6 0 0,0 15,4.6 A1.6,1.6 0 0,0 16.8,4.3 L16.9,4.2 A2,2 0 1,1 19.8,7.1 L19.7,7.2 A1.6,1.6 0 0,0 19.4,9 A1.6,1.6 0 0,0 20.9,10 H21 A2,2 0 1,1 21,14 H20.9 A1.6,1.6 0 0,0 19.4,15 Z", 14, fgBrush, true),
+                "Configurações do MyDock...",
+                fgBrush, hoverBrush,
+                delegate { SafeClose(); dock.OpenSettings(); }));
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreatePathIcon("M4,6 H20 V18 H4 Z M4,10 H20", 14, fgBrush, true),
+                "Configurações do Windows",
+                fgBrush, hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    try { Process.Start(new ProcessStartInfo("ms-settings:") { UseShellExecute = true }); } catch { }
+                }));
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreatePathIcon("M3,12 H7 L10,5 L14,19 L17,12 H21", 14, fgBrush, true),
+                "Gerenciador de Tarefas",
+                fgBrush, hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    try { Process.Start(new ProcessStartInfo("taskmgr.exe") { UseShellExecute = true }); } catch { }
+                }));
+
+            root.Children.Add(new Border { Height = 1, Background = divBrush, Margin = new Thickness(4, 6, 4, 6) });
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreatePathIcon("M3,17 H21 V20 H3 Z M12,4 V13 M8,9 L12,13 L16,9", 14, fgBrush, true),
+                "Restaurar Barra de Tarefas",
+                fgBrush, hoverBrush,
+                delegate
+                {
+                    SafeClose();
+                    config.HideWindowsTaskbar = false;
+                    config.Save();
+                    dock.ApplyConfig();
+                }));
+
+            root.Children.Add(CreateMenuRow(
+                VectorIcons.CreatePathIcon("M9,21 H5 A2,2 0 0,1 3,19 V5 A2,2 0 0,1 5,3 H9 M16,17 L21,12 L16,7 M21,12 H9", 14, dangerFg, true),
+                "Sair do MyDock",
+                dangerFg, dangerHoverBrush,
+                delegate { SafeClose(); Application.Current.Shutdown(); }));
+
+            Border shell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(8),
+                Margin = new Thickness(8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 },
+                Child = root
+            };
+
+            Content = shell;
+
+            Loaded += delegate
+            {
+                Left = Math.Max(4, leftX);
+                Top = topY + 4;
+                Activate();
+            };
+
+            Closing += delegate { _isClosing = true; };
+            Deactivated += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Escape) SafeClose();
+            };
+        }
+
+        private Border CreateMenuRow(UIElement icon, string text, Brush fg, Brush hoverBg, Action onClick)
+        {
+            Border row = new Border
+            {
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 1, 0, 1),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+
+            DockPanel dp = new DockPanel();
+            Border iconWrap = new Border
+            {
+                Width = 18,
+                Height = 18,
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = icon
+            };
+            DockPanel.SetDock(iconWrap, Dock.Left);
+
+            TextBlock lbl = new TextBlock
+            {
+                Text = text,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 12.5,
+                Foreground = fg,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            dp.Children.Add(iconWrap);
+            dp.Children.Add(lbl);
+            row.Child = dp;
+
+            row.MouseEnter += delegate { row.Background = hoverBg; };
+            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
+            row.MouseLeftButtonUp += delegate { onClick(); };
+            return row;
         }
     }
 }

@@ -40,6 +40,12 @@ namespace MyDock
         public bool AutoHide { get; set; }
         public bool HideWindowsTaskbar { get; set; }
         public bool ShowTopBar { get; set; }
+        public double TopBarHeight { get; set; }
+        public bool TopBarShowHardware { get; set; }
+        public bool TopBarShowTrayChevron { get; set; }
+        public bool TopBarShowSearch { get; set; }
+        public bool TopBarShowSeconds { get; set; }
+        public bool AutoHideOnFullscreen { get; set; }
         public bool ShowRunningApps { get; set; }
         public bool StartWithWindows { get; set; }
         public List<PinnedApp> PinnedApps { get; set; }
@@ -54,6 +60,12 @@ namespace MyDock
             AutoHide = false;
             HideWindowsTaskbar = false;
             ShowTopBar = true;
+            TopBarHeight = 32.0;
+            TopBarShowHardware = true;
+            TopBarShowTrayChevron = true;
+            TopBarShowSearch = true;
+            TopBarShowSeconds = false;
+            AutoHideOnFullscreen = true;
             ShowRunningApps = true;
             StartWithWindows = false;
             PinnedApps = new List<PinnedApp>();
