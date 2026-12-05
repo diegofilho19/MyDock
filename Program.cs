@@ -74,7 +74,10 @@ namespace MyDock
                 Win32Interop.SetTaskbarVisibility(true);
             };
 
-            dock.Show();
+            if (config.ShowDock)
+            {
+                dock.Show();
+            }
             if (config.ShowTopBar)
             {
                 topBar.Show();

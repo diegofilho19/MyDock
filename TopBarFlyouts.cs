@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace MyDock
@@ -74,6 +75,104 @@ namespace MyDock
         public static UIElement CreatePowerIcon(Brush brush)
         {
             return CreatePathIcon("M12,3 V12 M17.6,6.4 A8,8 0 1,1 6.4,6.4", 15, brush, true);
+        }
+
+        public static double ClampPopupLeft(DockConfig config, Window w, double desiredLeft)
+        {
+            System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(config.TopBarMonitor);
+            double dpiX = 1.0;
+            try
+            {
+                PresentationSource src = PresentationSource.FromVisual(w);
+                if (src != null && src.CompositionTarget != null)
+                    dpiX = src.CompositionTarget.TransformToDevice.M11;
+            }
+            catch { }
+            double minL = (scr.Bounds.Left / dpiX) + 8.0;
+            double maxL = ((scr.Bounds.Right / dpiX) - w.ActualWidth) - 8.0;
+            if (maxL < minL) return minL;
+            return Math.Max(minL, Math.Min(maxL, desiredLeft));
+        }
+
+        public static void AnimatePopupEntrance(FrameworkElement shell)
+        {
+            if (shell == null) return;
+            TranslateTransform tt = new TranslateTransform(0, -10);
+            shell.RenderTransform = tt;
+            shell.Opacity = 0.0;
+
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(190));
+
+            DoubleAnimation fade = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
+            DoubleAnimation slide = new DoubleAnimation(-10.0, 0.0, dur) { EasingFunction = ease };
+
+            shell.BeginAnimation(UIElement.OpacityProperty, fade);
+            tt.BeginAnimation(TranslateTransform.YProperty, slide);
+        }
+
+        public static void AnimateDrawerOpen(Border drawer)
+        {
+            if (drawer == null) return;
+            drawer.Tag = "open";
+
+            ScaleTransform st = drawer.LayoutTransform as ScaleTransform;
+            if (st == null)
+            {
+                st = new ScaleTransform(1.0, 0.0);
+                drawer.LayoutTransform = st;
+            }
+            TranslateTransform tt = drawer.RenderTransform as TranslateTransform;
+            if (tt == null)
+            {
+                tt = new TranslateTransform(0, -6);
+                drawer.RenderTransform = tt;
+            }
+
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            drawer.BeginAnimation(UIElement.OpacityProperty, null);
+            tt.BeginAnimation(TranslateTransform.YProperty, null);
+
+            drawer.Visibility = Visibility.Visible;
+            drawer.Opacity = 0.0;
+            st.ScaleY = 0.0;
+            tt.Y = -6.0;
+
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(220));
+
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease });
+            drawer.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease });
+            tt.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(-6.0, 0.0, dur) { EasingFunction = ease });
+        }
+
+        public static void AnimateDrawerClose(Border drawer)
+        {
+            if (drawer == null || drawer.Visibility != Visibility.Visible) return;
+            drawer.Tag = "closed";
+
+            ScaleTransform st = drawer.LayoutTransform as ScaleTransform;
+            if (st == null)
+            {
+                st = new ScaleTransform(1.0, 1.0);
+                drawer.LayoutTransform = st;
+            }
+
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+            Duration dur = new Duration(TimeSpan.FromMilliseconds(160));
+
+            DoubleAnimation scaleAnim = new DoubleAnimation(st.ScaleY, 0.0, dur) { EasingFunction = ease };
+            DoubleAnimation fadeAnim = new DoubleAnimation(drawer.Opacity, 0.0, dur) { EasingFunction = ease };
+            scaleAnim.Completed += delegate
+            {
+                if ((drawer.Tag as string) == "closed")
+                {
+                    drawer.Visibility = Visibility.Collapsed;
+                }
+            };
+
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, scaleAnim);
+            drawer.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
         }
 
         public static void ApplyModernScrollBar(FrameworkElement target, bool isLight)
@@ -270,9 +369,10 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, centerX - ActualWidth / 2.0));
+                Left = VectorIcons.ClampPopupLeft(config, this, centerX - ActualWidth / 2.0);
                 Top = topY + 4;
                 Activate();
+                VectorIcons.AnimatePopupEntrance(card);
             };
 
             Closing += delegate { _isClosing = true; };
@@ -809,9 +909,10 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, rightX - ActualWidth));
+                Left = VectorIcons.ClampPopupLeft(_config, this, rightX - ActualWidth);
                 Top = topY + 4;
                 Activate();
+                VectorIcons.AnimatePopupEntrance(shell);
                 LoadInitialHeaderInfo();
                 LoadMediaAsync();
             };
@@ -826,16 +927,21 @@ namespace MyDock
 
         private void ToggleDrawer(Border drawer, Action loadAction)
         {
-            bool willOpen = drawer.Visibility != Visibility.Visible;
-            _wifiDrawer.Visibility = Visibility.Collapsed;
-            _btDrawer.Visibility = Visibility.Collapsed;
-            _audioDrawer.Visibility = Visibility.Collapsed;
-            if (_powerDrawer != null) _powerDrawer.Visibility = Visibility.Collapsed;
+            bool willOpen = drawer.Visibility != Visibility.Visible || (drawer.Tag as string) == "closed";
+
+            if (_wifiDrawer != drawer) VectorIcons.AnimateDrawerClose(_wifiDrawer);
+            if (_btDrawer != drawer) VectorIcons.AnimateDrawerClose(_btDrawer);
+            if (_audioDrawer != drawer) VectorIcons.AnimateDrawerClose(_audioDrawer);
+            if (_powerDrawer != drawer) VectorIcons.AnimateDrawerClose(_powerDrawer);
 
             if (willOpen)
             {
-                drawer.Visibility = Visibility.Visible;
+                VectorIcons.AnimateDrawerOpen(drawer);
                 loadAction();
+            }
+            else
+            {
+                VectorIcons.AnimateDrawerClose(drawer);
             }
         }
 
@@ -1412,9 +1518,14 @@ namespace MyDock
                             Cursor = Cursors.Hand
                         };
                         DockPanel dp = new DockPanel();
+                        string btStatus = captured.IsConnected ? "Conectado" : (captured.IsPaired ? "Pareado" : "Disponível");
+                        if (captured.BatteryPercent >= 0)
+                        {
+                            btStatus = btStatus + " · " + captured.BatteryPercent + "%";
+                        }
                         TextBlock statusLbl = new TextBlock
                         {
-                            Text = captured.IsConnected ? "Conectado" : (captured.IsPaired ? "Pareado" : "Disponível"),
+                            Text = btStatus,
                             FontSize = 11,
                             Foreground = captured.IsConnected ? new SolidColorBrush(Color.FromRgb(74, 222, 128)) : _subBrush,
                             VerticalAlignment = VerticalAlignment.Center
@@ -1751,9 +1862,10 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, anchorRightX - ActualWidth));
+                Left = VectorIcons.ClampPopupLeft(config, this, anchorRightX - ActualWidth);
                 Top = topY + 4;
                 Activate();
+                VectorIcons.AnimatePopupEntrance(shell);
                 RefreshAsync();
                 _refreshTimer.Start();
             };
@@ -2340,9 +2452,10 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, leftX - 24));
+                Left = VectorIcons.ClampPopupLeft(config, this, leftX - 24);
                 Top = topY + 4;
                 Activate();
+                VectorIcons.AnimatePopupEntrance(shell);
                 LoadTrayAppsAsync();
             };
 
@@ -2627,9 +2740,10 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = Math.Max(4, leftX);
+                Left = VectorIcons.ClampPopupLeft(config, this, leftX);
                 Top = topY + 4;
                 Activate();
+                VectorIcons.AnimatePopupEntrance(shell);
             };
 
             Closing += delegate { _isClosing = true; };

@@ -21,6 +21,7 @@ namespace MyDock
         private readonly Brush _subBrush = new SolidColorBrush(Color.FromRgb(158, 165, 180));
         private readonly Brush _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
         private readonly Dictionary<string, Border> _themeButtons = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+        private StackPanel _monitorsPanel = null;
 
         public SettingsWindow(DockConfig config, DockWindow dock)
         {
@@ -166,12 +167,26 @@ namespace MyDock
             // SECTION 1: APARÊNCIA & TEMA
             StackPanel appearanceCard = CreateSectionCard(content, "Aparência e Tema");
             AddThemeSelector(appearanceCard);
-            AddSlider(appearanceCard, "Opacidade do fundo", 0.25, 0.98, _config.BackgroundOpacity, "%", true, delegate(double v)
+            AddSlider(appearanceCard, "Opacidade do fundo", 0.0, 1.0, _config.BackgroundOpacity, "%", true, delegate(double v)
             {
                 _config.BackgroundOpacity = Math.Round(v, 2);
                 _config.Save();
                 _dock.ApplyConfig();
             });
+
+            // SECTION 1.5: MONITORES
+            StackPanel monitorsCard = CreateSectionCard(content, "Monitores");
+            monitorsCard.Children.Add(new TextBlock
+            {
+                Text = "Escolha em qual monitor exibir a Dock Inferior e a Barra Superior (clique novamente para ocultar):",
+                FontSize = 11.5,
+                Foreground = _subBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+            _monitorsPanel = new StackPanel();
+            monitorsCard.Children.Add(_monitorsPanel);
+            RefreshMonitorsList();
 
             // SECTION 2: BARRA SUPERIOR (TOP BAR)
             StackPanel topBarCard = CreateSectionCard(content, "Barra Superior (Top Bar)");
@@ -219,6 +234,13 @@ namespace MyDock
 
             // SECTION 3: DOCK INFERIOR
             StackPanel dockCard = CreateSectionCard(content, "Dock Inferior");
+            AddToggleSwitch(dockCard, "Mostrar Dock Inferior", "Exibe a dock de aplicativos na parte inferior da tela", _config.ShowDock, delegate(bool v)
+            {
+                _config.ShowDock = v;
+                _config.Save();
+                _dock.ApplyConfig();
+                RefreshMonitorsList();
+            });
             AddSlider(dockCard, "Tamanho dos ícones", 32, 72, _config.IconSize, "px", false, delegate(double v)
             {
                 _config.IconSize = Math.Round(v);
@@ -412,6 +434,114 @@ namespace MyDock
                     ? _accentBrush
                     : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
             }
+        }
+
+        private void RefreshMonitorsList()
+        {
+            if (_monitorsPanel == null) return;
+            _monitorsPanel.Children.Clear();
+
+            System.Windows.Forms.Screen[] screens = System.Windows.Forms.Screen.AllScreens;
+            System.Windows.Forms.Screen activeDockScr = Win32Interop.GetTargetScreen(_config.DockMonitor);
+            System.Windows.Forms.Screen activeTopScr = Win32Interop.GetTargetScreen(_config.TopBarMonitor);
+
+            for (int i = 0; i < screens.Length; i++)
+            {
+                System.Windows.Forms.Screen scr = screens[i];
+                string devName = scr.DeviceName;
+                bool isDockHere = _config.ShowDock && string.Equals(activeDockScr.DeviceName, devName, StringComparison.OrdinalIgnoreCase);
+                bool isTopHere = _config.ShowTopBar && string.Equals(activeTopScr.DeviceName, devName, StringComparison.OrdinalIgnoreCase);
+
+                Border row = new Border
+                {
+                    Background = new SolidColorBrush(Color.FromArgb(24, 255, 255, 255)),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(10, 8, 10, 8),
+                    Margin = new Thickness(0, 3, 0, 3)
+                };
+
+                DockPanel dp = new DockPanel();
+
+                StackPanel pills = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                Border dockPill = CreateMonitorPill("Dock", isDockHere, delegate
+                {
+                    if (isDockHere)
+                    {
+                        _config.ShowDock = false;
+                    }
+                    else
+                    {
+                        _config.DockMonitor = devName;
+                        _config.ShowDock = true;
+                    }
+                    _config.Save();
+                    _dock.ApplyConfig();
+                    RefreshMonitorsList();
+                });
+                dockPill.Margin = new Thickness(0, 0, 6, 0);
+
+                Border topPill = CreateMonitorPill("Top Bar", isTopHere, delegate
+                {
+                    if (isTopHere)
+                    {
+                        _config.ShowTopBar = false;
+                    }
+                    else
+                    {
+                        _config.TopBarMonitor = devName;
+                        _config.ShowTopBar = true;
+                    }
+                    _config.Save();
+                    _dock.ApplyConfig();
+                    RefreshMonitorsList();
+                });
+
+                pills.Children.Add(dockPill);
+                pills.Children.Add(topPill);
+                DockPanel.SetDock(pills, Dock.Right);
+                dp.Children.Add(pills);
+
+                StackPanel info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                string label = "Monitor " + (i + 1) + (scr.Primary ? " (Principal)" : "");
+                string res = scr.Bounds.Width + " × " + scr.Bounds.Height;
+                info.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = _fgBrush });
+                info.Children.Add(new TextBlock { Text = res, FontSize = 11, Foreground = _subBrush });
+                dp.Children.Add(info);
+
+                row.Child = dp;
+                _monitorsPanel.Children.Add(row);
+            }
+        }
+
+        private Border CreateMonitorPill(string text, bool active, Action onClick)
+        {
+            Border b = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 5, 10, 5),
+                BorderThickness = new Thickness(1),
+                Background = active
+                    ? new SolidColorBrush(Color.FromArgb(80, 56, 130, 246))
+                    : new SolidColorBrush(Color.FromArgb(26, 255, 255, 255)),
+                BorderBrush = active
+                    ? _accentBrush
+                    : new SolidColorBrush(Color.FromArgb(35, 255, 255, 255)),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = text,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = active ? Brushes.White : _subBrush
+                }
+            };
+            b.MouseLeftButtonUp += delegate { onClick(); };
+            return b;
         }
 
         private void AddSlider(StackPanel parent, string label, double min, double max, double initial, string suffix, bool isPercentRatio, Action<double> onChanged)

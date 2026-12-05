@@ -39,7 +39,10 @@ namespace MyDock
         public double BackgroundOpacity { get; set; }
         public bool AutoHide { get; set; }
         public bool HideWindowsTaskbar { get; set; }
+        public bool ShowDock { get; set; }
         public bool ShowTopBar { get; set; }
+        public string DockMonitor { get; set; }
+        public string TopBarMonitor { get; set; }
         public double TopBarHeight { get; set; }
         public bool TopBarShowHardware { get; set; }
         public bool TopBarShowTrayChevron { get; set; }
@@ -59,7 +62,10 @@ namespace MyDock
             BackgroundOpacity = 0.72;
             AutoHide = false;
             HideWindowsTaskbar = false;
+            ShowDock = true;
             ShowTopBar = true;
+            DockMonitor = "";
+            TopBarMonitor = "";
             TopBarHeight = 32.0;
             TopBarShowHardware = true;
             TopBarShowTrayChevron = true;

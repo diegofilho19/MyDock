@@ -59,6 +59,10 @@ namespace MyDock
         private double _hideProgress = 0.0; // 0 = visible, 1 = hidden
         private double _targetHideProgress = 0.0;
         private bool _hiddenForFullscreen = false;
+        private double _lastScreenLeft = 0;
+        private double _lastScreenW = 0;
+        private double _lastScreenBottom = 0;
+        private double _effectiveIconSize = 48.0;
         private SettingsWindow _settingsWindow = null;
         private TopBarWindow _topBar = null;
 
@@ -178,28 +182,60 @@ namespace MyDock
                 }
 
                 IntPtr topHwnd = _topBar != null ? _topBar.Hwnd : IntPtr.Zero;
-                bool isFs = _config.AutoHideOnFullscreen && Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd);
-                if (isFs != _hiddenForFullscreen)
+                System.Windows.Forms.Screen dockScreen = Win32Interop.GetTargetScreen(_config.DockMonitor);
+                System.Windows.Forms.Screen topScreen = Win32Interop.GetTargetScreen(_config.TopBarMonitor);
+
+                bool isDockFs = _config.AutoHideOnFullscreen && Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd, dockScreen);
+                bool isTopFs = _config.AutoHideOnFullscreen && Win32Interop.IsForegroundFullscreen(_hwnd, topHwnd, topScreen);
+
+                if (_topBar != null) _topBar.SetFullscreenHidden(isTopFs);
+
+                if (isDockFs != _hiddenForFullscreen)
                 {
-                    _hiddenForFullscreen = isFs;
-                    if (_topBar != null) _topBar.SetFullscreenHidden(isFs);
-                    if (isFs)
+                    _hiddenForFullscreen = isDockFs;
+                    if (isDockFs)
                     {
                         if (IsVisible) Hide();
                     }
-                    else
+                    else if (_config.ShowDock)
                     {
                         if (!IsVisible) Show();
                     }
                 }
 
-                if (!isFs)
+                if (!isDockFs && _config.ShowDock)
                 {
-                    RefreshDockItems(false);
+                    double dpiX, dpiY;
+                    GetDpiScale(out dpiX, out dpiY);
+                    double curLeft = dockScreen.Bounds.Left / dpiX;
+                    double curW = dockScreen.Bounds.Width / dpiX;
+                    double curBottom = (_config.HideWindowsTaskbar ? dockScreen.Bounds.Bottom : dockScreen.WorkingArea.Bottom) / dpiY;
+
+                    if (Math.Abs(curLeft - _lastScreenLeft) > 1.0 || Math.Abs(curW - _lastScreenW) > 1.0 || Math.Abs(curBottom - _lastScreenBottom) > 1.0)
+                    {
+                        PositionWindow();
+                        RefreshDockItems(true);
+                    }
+                    else
+                    {
+                        RefreshDockItems(false);
+                    }
                 }
             };
 
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+
             ApplyConfig();
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!IsLoaded) return;
+                PositionWindow();
+                RefreshDockItems(true);
+            }));
         }
 
         private void OnSourceInitialized(object sender, EventArgs e)
@@ -218,6 +254,7 @@ namespace MyDock
 
         private void OnWindowClosed(object sender, EventArgs e)
         {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             CompositionTarget.Rendering -= OnRenderFrame;
             _refreshTimer.Stop();
             if (_config.HideWindowsTaskbar)
@@ -226,25 +263,71 @@ namespace MyDock
             }
         }
 
+        private void GetDpiScale(out double dpiX, out double dpiY)
+        {
+            dpiX = 1.0;
+            dpiY = 1.0;
+            try
+            {
+                PresentationSource src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    dpiX = src.CompositionTarget.TransformToDevice.M11;
+                    dpiY = src.CompositionTarget.TransformToDevice.M22;
+                }
+            }
+            catch { }
+        }
+
         public void PositionWindow()
         {
-            Width = SystemParameters.PrimaryScreenWidth;
-            double screenBottom = _config.HideWindowsTaskbar
-                ? SystemParameters.PrimaryScreenHeight
-                : SystemParameters.WorkArea.Bottom;
+            System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(_config.DockMonitor);
+            double dpiX, dpiY;
+            GetDpiScale(out dpiX, out dpiY);
+
+            double curLeft = scr.Bounds.Left / dpiX;
+            double curW = scr.Bounds.Width / dpiX;
+            double curH = scr.Bounds.Height / dpiY;
+            double screenBottom = (_config.HideWindowsTaskbar ? scr.Bounds.Bottom : scr.WorkingArea.Bottom) / dpiY;
+
+            _lastScreenLeft = curLeft;
+            _lastScreenW = curW;
+            _lastScreenBottom = screenBottom;
+
+            Width = curW;
+            Height = Math.Min(200, Math.Max(130, curH * 0.28));
             Top = screenBottom - Height;
-            Left = 0;
+            Left = curLeft;
             _dockBorder.Margin = new Thickness(0, 0, 0, _config.BottomMargin);
+            _dockBorder.MaxWidth = Math.Max(200, curW - 24);
+        }
+
+        private double ComputeEffectiveIconSize(int itemCount)
+        {
+            double baseSize = _config.IconSize;
+            if (itemCount <= 0) return baseSize;
+
+            double screenW = _lastScreenW > 100 ? _lastScreenW : SystemParameters.PrimaryScreenWidth;
+            double maxDockWidth = Math.Max(240, screenW * 0.90);
+            double paddingAndMargins = 44.0 + (itemCount * 10.0);
+            double availableForIcons = maxDockWidth - paddingAndMargins;
+            if (availableForIcons <= 0) return 24.0;
+
+            double maxPerIcon = availableForIcons / itemCount;
+            return Math.Max(24.0, Math.Min(baseSize, Math.Floor(maxPerIcon)));
         }
 
         public void ApplyConfig()
         {
-            byte alpha = (byte)Math.Max(30, Math.Min(250, (int)(_config.BackgroundOpacity * 255)));
+            byte alpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(_config.BackgroundOpacity * 255.0)));
+            byte borderAlphaLight = alpha == 0 ? (byte)0 : (byte)140;
+            byte borderAlphaMid = alpha == 0 ? (byte)0 : (byte)85;
+            byte borderAlphaDark = alpha == 0 ? (byte)0 : (byte)75;
 
             if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
             {
                 _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 242, 244, 248));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaLight, 255, 255, 255));
                 _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(235, 245, 245, 248));
                 _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(60, 0, 0, 0));
                 _tooltipText.Foreground = new SolidColorBrush(Color.FromRgb(25, 25, 30));
@@ -252,7 +335,7 @@ namespace MyDock
             else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
             {
                 _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 12, 16, 28));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, 110, 160, 255));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaMid, 110, 160, 255));
                 _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(230, 14, 20, 36));
                 _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, 110, 160, 255));
                 _tooltipText.Foreground = Brushes.White;
@@ -261,7 +344,7 @@ namespace MyDock
             {
                 // Default Dark Glass
                 _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 24, 24, 28));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
+                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaDark, 255, 255, 255));
                 _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(225, 28, 28, 32));
                 _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
                 _tooltipText.Foreground = Brushes.White;
@@ -272,6 +355,15 @@ namespace MyDock
             {
                 _topBar.ApplyTheme();
                 _topBar.SetEnabled(_config.ShowTopBar);
+                _topBar.RepositionForCurrentScreen();
+            }
+            if (_config.ShowDock)
+            {
+                if (!IsVisible && !_hiddenForFullscreen) Show();
+            }
+            else
+            {
+                if (IsVisible) Hide();
             }
             DockConfig.ApplyStartupSetting(_config.StartWithWindows);
             PositionWindow();
@@ -390,6 +482,7 @@ namespace MyDock
             _lastSignature = newSig;
             _entries.Clear();
             _itemsPanel.Children.Clear();
+            _effectiveIconSize = ComputeEffectiveIconSize(nextEntries.Count);
 
             bool separatorAdded = false;
             bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
@@ -400,7 +493,7 @@ namespace MyDock
                 {
                     Border sep = new Border();
                     sep.Width = 1.5;
-                    sep.Height = _config.IconSize * 0.72;
+                    sep.Height = _effectiveIconSize * 0.72;
                     sep.Margin = new Thickness(8, 0, 8, 8);
                     sep.CornerRadius = new CornerRadius(1);
                     sep.VerticalAlignment = VerticalAlignment.Bottom;
@@ -435,8 +528,8 @@ namespace MyDock
 
             Image img = new Image();
             img.Source = entry.Icon;
-            img.Width = _config.IconSize;
-            img.Height = _config.IconSize;
+            img.Width = _effectiveIconSize;
+            img.Height = _effectiveIconSize;
             img.Stretch = Stretch.Uniform;
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
 
@@ -661,8 +754,8 @@ namespace MyDock
 
             if (_config.AutoHide)
             {
-                double screenH = SystemParameters.PrimaryScreenHeight;
-                bool nearBottom = cursor.Y >= screenH - 6;
+                System.Drawing.Rectangle b = Win32Interop.GetTargetScreen(_config.DockMonitor).Bounds;
+                bool nearBottom = cursor.X >= b.Left && cursor.X <= b.Right && cursor.Y >= b.Bottom - 6 && cursor.Y <= b.Bottom;
                 if (_isMouseOverDock || nearBottom)
                 {
                     _targetHideProgress = 0.0;
@@ -681,7 +774,7 @@ namespace MyDock
             if (Math.Abs(_hideProgress - _targetHideProgress) < 0.002)
                 _hideProgress = _targetHideProgress;
 
-            double hideDistance = _config.IconSize + _config.BottomMargin + 36;
+            double hideDistance = _effectiveIconSize + _config.BottomMargin + 36;
             _hideTransform.Y = _hideProgress * hideDistance;
 
             // 2. macOS Gaussian magnification + smooth lerp
@@ -691,8 +784,14 @@ namespace MyDock
                 mouseInWindow = Mouse.GetPosition(_rootGrid);
             }
 
+            double iconBase = _effectiveIconSize;
             double maxScale = Math.Max(1.0, _config.MagnificationScale);
-            double influenceRadius = _config.IconSize * 2.4;
+            if (iconBase < _config.IconSize)
+            {
+                // Cap magnification slightly on compact resolutions so dock stays within bounds
+                maxScale = Math.Min(maxScale, 1.28);
+            }
+            double influenceRadius = iconBase * 2.4;
             DockEntry hoveredEntry = null;
             double closestDist = double.MaxValue;
 
@@ -711,7 +810,7 @@ namespace MyDock
                             _rootGrid);
                         double dist = Math.Abs(mouseInWindow.X - center.X);
 
-                        if (dist < closestDist && dist < (_config.IconSize * entry.CurrentScale * 0.6))
+                        if (dist < closestDist && dist < (iconBase * entry.CurrentScale * 0.6))
                         {
                             closestDist = dist;
                             hoveredEntry = entry;
@@ -738,7 +837,7 @@ namespace MyDock
                 if (Math.Abs(entry.BounceOffset) < 0.2)
                     entry.BounceOffset = 0.0;
 
-                double scaledSize = _config.IconSize * entry.CurrentScale;
+                double scaledSize = iconBase * entry.CurrentScale;
                 entry.IconImage.Width = scaledSize;
                 entry.IconImage.Height = scaledSize;
                 entry.IconImage.Margin = new Thickness(0, 0, 0, -entry.BounceOffset);

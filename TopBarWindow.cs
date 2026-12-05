@@ -28,12 +28,16 @@ namespace MyDock
         private readonly Button _hwBtn;
         private readonly TextBlock _hwText;
         private readonly Button _controlCenterBtn;
+        private readonly StackPanel _btBatteryGroup;
+        private readonly ContentControl _btBatteryIconHost;
+        private readonly TextBlock _btBatteryPctText;
         private readonly ContentControl _wifiIconHost;
         private readonly ContentControl _volumeIconHost;
         private readonly ContentControl _batteryIconHost;
         private readonly TextBlock _batteryPctText;
         private readonly StackPanel _batteryGroup;
         private readonly DispatcherTimer _timer;
+        private int _btPollTick = 0;
 
         private IntPtr _hwnd = IntPtr.Zero;
         private bool _appBarRegistered = false;
@@ -95,6 +99,8 @@ namespace MyDock
                 FontFamily = new FontFamily("Segoe UI Semibold"),
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = Math.Max(90, SystemParameters.PrimaryScreenWidth * 0.22),
                 Margin = new Thickness(10, 0, 0, 0)
             };
             leftPanel.Children.Add(_activeAppText);
@@ -154,6 +160,23 @@ namespace MyDock
                 VerticalAlignment = VerticalAlignment.Center
             };
 
+            _btBatteryGroup = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0),
+                Visibility = Visibility.Collapsed
+            };
+            _btBatteryIconHost = new ContentControl { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 3, 0) };
+            _btBatteryPctText = new TextBlock
+            {
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 11.5,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _btBatteryGroup.Children.Add(_btBatteryIconHost);
+            _btBatteryGroup.Children.Add(_btBatteryPctText);
+
             _wifiIconHost = new ContentControl { Margin = new Thickness(4, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
             _volumeIconHost = new ContentControl { Margin = new Thickness(2, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
 
@@ -168,6 +191,7 @@ namespace MyDock
             _batteryGroup.Children.Add(_batteryIconHost);
             _batteryGroup.Children.Add(_batteryPctText);
 
+            rightIcons.Children.Add(_btBatteryGroup);
             rightIcons.Children.Add(_wifiIconHost);
             rightIcons.Children.Add(_volumeIconHost);
             rightIcons.Children.Add(_batteryGroup);
@@ -193,7 +217,8 @@ namespace MyDock
 
             _barBorder = new Border
             {
-                BorderThickness = new Thickness(0, 0, 0, 1),
+                BorderThickness = new Thickness(0),
+                BorderBrush = Brushes.Transparent,
                 Child = layout
             };
             Content = _barBorder;
@@ -204,9 +229,70 @@ namespace MyDock
 
             _timer = new DispatcherTimer();
             _timer.Interval = TimeSpan.FromMilliseconds(1000);
-            _timer.Tick += delegate { UpdateStatus(); };
+            _timer.Tick += delegate
+            {
+                System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(_config.TopBarMonitor);
+                double dpiX = 1.0;
+                try
+                {
+                    PresentationSource src = PresentationSource.FromVisual(this);
+                    if (src != null && src.CompositionTarget != null)
+                        dpiX = src.CompositionTarget.TransformToDevice.M11;
+                }
+                catch { }
+
+                if (Math.Abs(Width - (scr.Bounds.Width / dpiX)) > 1.0 || Math.Abs(Left - (scr.Bounds.Left / dpiX)) > 1.0)
+                {
+                    RepositionForCurrentScreen();
+                }
+                UpdateStatus();
+            };
+
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
             ApplyTheme();
+        }
+
+        private void OnDisplaySettingsChanged(object sender, EventArgs e)
+        {
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                if (!IsLoaded) return;
+                CloseOtherPopups();
+                RepositionForCurrentScreen();
+            }));
+        }
+
+        public void RepositionForCurrentScreen()
+        {
+            System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(_config.TopBarMonitor);
+            double dpiX = 1.0, dpiY = 1.0;
+            try
+            {
+                PresentationSource src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    dpiX = src.CompositionTarget.TransformToDevice.M11;
+                    dpiY = src.CompositionTarget.TransformToDevice.M22;
+                }
+            }
+            catch { }
+
+            double curLeft = scr.Bounds.Left / dpiX;
+            double curTop = scr.Bounds.Top / dpiY;
+            double curW = scr.Bounds.Width / dpiX;
+            int barH = Math.Max(26, Math.Min(42, (int)Math.Round(_config.TopBarHeight)));
+            Left = curLeft;
+            Top = curTop;
+            Width = curW;
+            Height = barH;
+            _activeAppText.MaxWidth = Math.Max(90, curW * 0.22);
+
+            if (_appBarRegistered)
+            {
+                UnregisterAppBar();
+                RegisterAppBar();
+            }
         }
 
         private Button CreateTopButton(string tooltip)
@@ -253,7 +339,7 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            double centerX = Width / 2.0;
+            double centerX = Left + (Width / 2.0);
             _calendarPopup = new CalendarPopupWindow(_config, centerX, Top + Height);
             _calendarPopup.Closed += delegate { _calendarPopup = null; };
             _calendarPopup.Show();
@@ -269,7 +355,7 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            double rightX = Width - 8;
+            double rightX = Left + Width - 8;
             _controlPopup = new ControlCenterPopupWindow(_config, _dock, rightX, Top + Height);
             _controlPopup.Closed += delegate { _controlPopup = null; UpdateStatus(); };
             _controlPopup.Show();
@@ -285,11 +371,11 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            double anchorRight = Width - 110;
+            double anchorRight = Left + Width - 110;
             try
             {
                 Point pt = _hwBtn.TranslatePoint(new Point(_hwBtn.ActualWidth, 0), this);
-                anchorRight = Math.Max(360, pt.X + 60);
+                anchorRight = Math.Max(Left + 360, Left + pt.X + 60);
             }
             catch { }
 
@@ -308,11 +394,11 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            double leftX = 120;
+            double leftX = Left + 120;
             try
             {
                 Point pt = _trayBtn.TranslatePoint(new Point(0, 0), this);
-                leftX = Math.Max(8, pt.X);
+                leftX = Math.Max(Left + 8, Left + pt.X);
             }
             catch { }
 
@@ -331,7 +417,7 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            _sysMenuPopup = new SystemMenuPopupWindow(_config, _dock, 6, Top + Height);
+            _sysMenuPopup = new SystemMenuPopupWindow(_config, _dock, Left + 6, Top + Height);
             _sysMenuPopup.Closed += delegate { _sysMenuPopup = null; };
             _sysMenuPopup.Show();
         }
@@ -406,6 +492,7 @@ namespace MyDock
 
         private void OnWindowClosed(object sender, EventArgs e)
         {
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _timer.Stop();
             UnregisterAppBar();
         }
@@ -429,24 +516,24 @@ namespace MyDock
 
         public void ApplyTheme()
         {
-            byte alpha = (byte)Math.Max(155, Math.Min(250, (int)((_config.BackgroundOpacity + 0.14) * 255)));
+            byte alpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(_config.BackgroundOpacity * 255.0)));
 
             if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
             {
                 _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 244, 246, 250));
-                _barBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(45, 0, 0, 0));
+                _barBorder.BorderBrush = Brushes.Transparent;
                 _currentFg = new SolidColorBrush(Color.FromRgb(25, 25, 30));
             }
             else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
             {
                 _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 10, 14, 26));
-                _barBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(65, 110, 160, 255));
+                _barBorder.BorderBrush = Brushes.Transparent;
                 _currentFg = Brushes.White;
             }
             else
             {
                 _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 18, 19, 23));
-                _barBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(45, 255, 255, 255));
+                _barBorder.BorderBrush = Brushes.Transparent;
                 _currentFg = Brushes.White;
             }
 
@@ -454,11 +541,13 @@ namespace MyDock
             _activeAppText.Foreground = _currentFg;
             _clockText.Foreground = _currentFg;
             _hwText.Foreground = _currentFg;
+            _btBatteryPctText.Foreground = _currentFg;
             _batteryPctText.Foreground = _currentFg;
 
             _logoBtn.Content = VectorIcons.CreateLogoIcon(_currentFg);
             _searchBtn.Content = VectorIcons.CreateSearchIcon(_currentFg);
             _trayBtn.Content = VectorIcons.CreateChevronDownIcon(_currentFg);
+            _btBatteryIconHost.Content = VectorIcons.CreatePathIcon("M7,7 L17,17 L12,21 V3 L17,7 L7,17", 13, _currentFg, true);
 
             // Apply TopBar visibility & height settings live
             _searchBtn.Visibility = _config.TopBarShowSearch ? Visibility.Visible : Visibility.Collapsed;
@@ -525,6 +614,48 @@ namespace MyDock
             bool muted = AudioDeviceService.GetMute();
             _volumeIconHost.Content = VectorIcons.CreateVolumeIcon(_currentFg, muted);
 
+            // Connected Bluetooth device battery indicator (poll every 5s in background)
+            if (_btPollTick % 5 == 0)
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    System.Collections.Generic.List<BluetoothDeviceInfo> btBats = BluetoothService.GetConnectedDevicesWithBattery();
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        if (btBats.Count == 0)
+                        {
+                            _btBatteryGroup.Visibility = Visibility.Collapsed;
+                        }
+                        else
+                        {
+                            _btBatteryGroup.Visibility = Visibility.Visible;
+                            if (btBats.Count == 1)
+                            {
+                                _btBatteryPctText.Text = btBats[0].BatteryPercent + "%";
+                            }
+                            else
+                            {
+                                System.Text.StringBuilder sb = new System.Text.StringBuilder();
+                                for (int i = 0; i < btBats.Count && i < 2; i++)
+                                {
+                                    if (i > 0) sb.Append(" · ");
+                                    sb.Append(btBats[i].BatteryPercent).Append("%");
+                                }
+                                _btBatteryPctText.Text = sb.ToString();
+                            }
+
+                            System.Text.StringBuilder tip = new System.Text.StringBuilder("Bateria Bluetooth:");
+                            foreach (BluetoothDeviceInfo d in btBats)
+                            {
+                                tip.Append("\n• ").Append(d.Name).Append(": ").Append(d.BatteryPercent).Append("%");
+                            }
+                            _btBatteryGroup.ToolTip = tip.ToString();
+                        }
+                    }));
+                });
+            }
+            _btPollTick++;
+
             // Crisp vector Battery icon + percentage
             System.Windows.Forms.PowerStatus power = System.Windows.Forms.SystemInformation.PowerStatus;
             if ((power.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) != 0)
@@ -564,12 +695,13 @@ namespace MyDock
 
                 Win32Interop.SHAppBarMessage(Win32Interop.ABM_NEW, ref abd);
 
+                System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(_config.TopBarMonitor);
                 int barH = Math.Max(26, Math.Min(42, (int)Math.Round(_config.TopBarHeight)));
                 abd.uEdge = Win32Interop.ABE_TOP;
-                abd.rc.Left = 0;
-                abd.rc.Top = 0;
-                abd.rc.Right = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpiX);
-                abd.rc.Bottom = (int)Math.Round(barH * dpiY);
+                abd.rc.Left = scr.Bounds.Left;
+                abd.rc.Top = scr.Bounds.Top;
+                abd.rc.Right = scr.Bounds.Right;
+                abd.rc.Bottom = scr.Bounds.Top + (int)Math.Round(barH * dpiY);
 
                 Win32Interop.SHAppBarMessage(Win32Interop.ABM_QUERYPOS, ref abd);
                 abd.rc.Bottom = abd.rc.Top + (int)Math.Round(barH * dpiY);

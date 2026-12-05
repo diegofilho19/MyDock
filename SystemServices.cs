@@ -628,6 +628,12 @@ namespace MyDock
         public ulong Address { get; set; }
         public bool IsConnected { get; set; }
         public bool IsPaired { get; set; }
+        public int BatteryPercent { get; set; } // -1 if unavailable
+
+        public BluetoothDeviceInfo()
+        {
+            BatteryPercent = -1;
+        }
     }
 
     public static class BluetoothService
@@ -679,6 +685,134 @@ namespace MyDock
 
         [DllImport("BluetoothAPIs.dll", SetLastError = true)]
         private static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVINFO_DATA
+        {
+            public uint cbSize;
+            public Guid ClassGuid;
+            public uint DevInst;
+            public IntPtr Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DEVPROPKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern IntPtr SetupDiGetClassDevs(IntPtr ClassGuid, string Enumerator, IntPtr hwndParent, uint Flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInfo(IntPtr DeviceInfoSet, uint MemberIndex, ref SP_DEVINFO_DATA DeviceInfoData);
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool SetupDiGetDeviceInstanceId(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, StringBuilder DeviceInstanceId, int DeviceInstanceIdSize, out int RequiredSize);
+
+        [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool SetupDiGetDeviceProperty(IntPtr DeviceInfoSet, ref SP_DEVINFO_DATA DeviceInfoData, ref DEVPROPKEY PropertyKey, out uint PropertyType, byte[] PropertyBuffer, int PropertyBufferSize, out int RequiredSize, uint Flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiDestroyDeviceInfoList(IntPtr DeviceInfoSet);
+
+        public static Dictionary<string, int> GetBluetoothBatteriesByName()
+        {
+            Dictionary<string, int> result = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            IntPtr hDevInfo = SetupDiGetClassDevs(IntPtr.Zero, null, IntPtr.Zero, 0x04 /* DIGCF_ALLCLASSES */ | 0x02 /* DIGCF_PRESENT */);
+            if (hDevInfo == IntPtr.Zero || hDevInfo == new IntPtr(-1))
+                return result;
+
+            try
+            {
+                DEVPROPKEY keyBattery = new DEVPROPKEY
+                {
+                    fmtid = new Guid("104EA319-6EE2-4701-BD47-8DDBF425BBE5"),
+                    pid = 2
+                };
+                DEVPROPKEY keyFriendly = new DEVPROPKEY
+                {
+                    fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+                    pid = 14
+                };
+                DEVPROPKEY keyDesc = new DEVPROPKEY
+                {
+                    fmtid = new Guid("A45C254E-DF1C-4EFD-8020-67D146A850E0"),
+                    pid = 2
+                };
+
+                SP_DEVINFO_DATA devData = new SP_DEVINFO_DATA();
+                devData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                StringBuilder idSb = new StringBuilder(512);
+                byte[] batBuf = new byte[16];
+                byte[] nameBuf = new byte[512];
+
+                for (uint i = 0; SetupDiEnumDeviceInfo(hDevInfo, i, ref devData); i++)
+                {
+                    int req = 0;
+                    idSb.Length = 0;
+                    if (!SetupDiGetDeviceInstanceId(hDevInfo, ref devData, idSb, idSb.Capacity, out req))
+                        continue;
+
+                    string instId = idSb.ToString();
+                    if (!instId.StartsWith("BTH", StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    uint propType = 0;
+                    if (!SetupDiGetDeviceProperty(hDevInfo, ref devData, ref keyBattery, out propType, batBuf, batBuf.Length, out req, 0) || req < 1)
+                        continue;
+
+                    int batteryPct = batBuf[0];
+                    if (batteryPct < 0 || batteryPct > 100) continue;
+
+                    string name = "";
+                    if (SetupDiGetDeviceProperty(hDevInfo, ref devData, ref keyFriendly, out propType, nameBuf, nameBuf.Length, out req, 0) && req >= 2)
+                    {
+                        name = Encoding.Unicode.GetString(nameBuf, 0, req).TrimEnd('\0').Trim();
+                    }
+                    if (string.IsNullOrEmpty(name) &&
+                        SetupDiGetDeviceProperty(hDevInfo, ref devData, ref keyDesc, out propType, nameBuf, nameBuf.Length, out req, 0) && req >= 2)
+                    {
+                        name = Encoding.Unicode.GetString(nameBuf, 0, req).TrimEnd('\0').Trim();
+                    }
+                    if (string.IsNullOrEmpty(name)) continue;
+
+                    // Clean common Hands-Free suffix so it matches the paired device name
+                    string clean = name
+                        .Replace(" Hands-Free AG Audio", "")
+                        .Replace(" Hands-Free AG", "")
+                        .Replace(" Hands-Free", "")
+                        .Replace(" Stereo", "")
+                        .Trim();
+
+                    if (!string.IsNullOrEmpty(clean))
+                    {
+                        result[clean] = batteryPct;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(hDevInfo);
+            }
+            return result;
+        }
+
+        public static List<BluetoothDeviceInfo> GetConnectedDevicesWithBattery()
+        {
+            List<BluetoothDeviceInfo> connected = new List<BluetoothDeviceInfo>();
+            List<BluetoothDeviceInfo> all = GetDevices(false);
+            foreach (BluetoothDeviceInfo d in all)
+            {
+                if (d.IsConnected && d.BatteryPercent >= 0)
+                {
+                    connected.Add(d);
+                }
+            }
+            return connected;
+        }
 
         public static List<BluetoothDeviceInfo> GetDevices(bool scanNearby)
         {
@@ -736,6 +870,29 @@ namespace MyDock
             // 2. WinRT Classic + BLE paired devices (modern headphones, mice, controllers)
             AddWinRtBluetoothDevices(byName, BluetoothDevice.GetDeviceSelectorFromPairingState(true));
             AddWinRtBluetoothDevices(byName, BluetoothLEDevice.GetDeviceSelectorFromPairingState(true));
+
+            // 3. Attach live PnP Bluetooth battery percentages
+            Dictionary<string, int> batteries = GetBluetoothBatteriesByName();
+            foreach (KeyValuePair<string, BluetoothDeviceInfo> kvp in byName)
+            {
+                int pct;
+                if (batteries.TryGetValue(kvp.Key, out pct))
+                {
+                    kvp.Value.BatteryPercent = pct;
+                }
+                else
+                {
+                    foreach (KeyValuePair<string, int> b in batteries)
+                    {
+                        if (kvp.Key.IndexOf(b.Key, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            b.Key.IndexOf(kvp.Key, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            kvp.Value.BatteryPercent = b.Value;
+                            break;
+                        }
+                    }
+                }
+            }
 
             List<BluetoothDeviceInfo> list = new List<BluetoothDeviceInfo>(byName.Values);
             list.Sort(delegate(BluetoothDeviceInfo a, BluetoothDeviceInfo b)

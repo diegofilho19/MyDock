@@ -248,7 +248,20 @@ namespace MyDock
             }
         }
 
-        public static bool IsForegroundFullscreen(IntPtr ignoreHwnd1, IntPtr ignoreHwnd2)
+        public static System.Windows.Forms.Screen GetTargetScreen(string deviceName)
+        {
+            if (!string.IsNullOrEmpty(deviceName))
+            {
+                foreach (System.Windows.Forms.Screen s in System.Windows.Forms.Screen.AllScreens)
+                {
+                    if (string.Equals(s.DeviceName, deviceName, StringComparison.OrdinalIgnoreCase))
+                        return s;
+                }
+            }
+            return System.Windows.Forms.Screen.PrimaryScreen;
+        }
+
+        public static bool IsForegroundFullscreen(IntPtr ignoreHwnd1, IntPtr ignoreHwnd2, System.Windows.Forms.Screen screen)
         {
             IntPtr fg = GetForegroundWindow();
             if (fg == IntPtr.Zero || fg == ignoreHwnd1 || fg == ignoreHwnd2)
@@ -264,7 +277,7 @@ namespace MyDock
             if (!GetWindowRect(fg, out r))
                 return false;
 
-            System.Drawing.Rectangle bounds = System.Windows.Forms.Screen.PrimaryScreen.Bounds;
+            System.Drawing.Rectangle bounds = (screen != null ? screen : System.Windows.Forms.Screen.PrimaryScreen).Bounds;
             return r.Left <= bounds.Left + 2 &&
                    r.Top <= bounds.Top + 2 &&
                    r.Right >= bounds.Right - 2 &&
