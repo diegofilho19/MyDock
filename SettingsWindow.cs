@@ -167,7 +167,14 @@ namespace MyDock
             // SECTION 1: APARÊNCIA & TEMA
             StackPanel appearanceCard = CreateSectionCard(content, "Aparência e Tema");
             AddThemeSelector(appearanceCard);
-            AddSlider(appearanceCard, "Opacidade do fundo", 0.0, 1.0, _config.BackgroundOpacity, "%", true, delegate(double v)
+            double initialTopOp = _config.TopBarOpacity >= 0 ? _config.TopBarOpacity : _config.BackgroundOpacity;
+            AddSlider(appearanceCard, "Opacidade da Barra Superior (Top Bar)", 0.0, 1.0, initialTopOp, "%", true, delegate(double v)
+            {
+                _config.TopBarOpacity = Math.Round(v, 2);
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddSlider(appearanceCard, "Opacidade da Dock (atalhos)", 0.0, 1.0, _config.BackgroundOpacity, "%", true, delegate(double v)
             {
                 _config.BackgroundOpacity = Math.Round(v, 2);
                 _config.Save();

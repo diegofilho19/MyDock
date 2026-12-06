@@ -221,6 +221,12 @@ namespace MyDock
                 BorderBrush = Brushes.Transparent,
                 Child = layout
             };
+            _barBorder.MouseRightButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                Point pt = e.GetPosition(this);
+                ToggleSystemMenuPopupAt(Left + pt.X);
+            };
             Content = _barBorder;
 
             SourceInitialized += OnSourceInitialized;
@@ -407,7 +413,17 @@ namespace MyDock
             _trayPopup.Show();
         }
 
+        public void OpenControlCenter() { ToggleControlCenterPopup(); }
+        public void OpenSystemMonitor() { ToggleMonitorPopup(); }
+        public void OpenCalendar() { ToggleCalendarPopup(); }
+        public void OpenTrayOverflow() { ToggleTrayPopup(); }
+
         private void ToggleSystemMenuPopup()
+        {
+            ToggleSystemMenuPopupAt(Left + 6);
+        }
+
+        private void ToggleSystemMenuPopupAt(double screenX)
         {
             if (_sysMenuPopup != null && _sysMenuPopup.IsVisible)
             {
@@ -417,7 +433,7 @@ namespace MyDock
             }
             CloseOtherPopups();
 
-            _sysMenuPopup = new SystemMenuPopupWindow(_config, _dock, Left + 6, Top + Height);
+            _sysMenuPopup = new SystemMenuPopupWindow(_config, _dock, this, screenX, Top + Height);
             _sysMenuPopup.Closed += delegate { _sysMenuPopup = null; };
             _sysMenuPopup.Show();
         }
@@ -516,7 +532,10 @@ namespace MyDock
 
         public void ApplyTheme()
         {
-            byte alpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(_config.BackgroundOpacity * 255.0)));
+            double op = _config.TopBarOpacity >= 0 ? _config.TopBarOpacity : _config.BackgroundOpacity;
+            byte rawAlpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(op * 255.0)));
+            // Keep alpha >= 1 so right-click hit-testing works across the full TopBar even at 0% opacity
+            byte alpha = rawAlpha == 0 ? (byte)1 : rawAlpha;
 
             if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
             {

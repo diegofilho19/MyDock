@@ -37,6 +37,7 @@ namespace MyDock
         public double BottomMargin { get; set; }
         public string Theme { get; set; }
         public double BackgroundOpacity { get; set; }
+        public double TopBarOpacity { get; set; }
         public bool AutoHide { get; set; }
         public bool HideWindowsTaskbar { get; set; }
         public bool ShowDock { get; set; }
@@ -60,6 +61,7 @@ namespace MyDock
             BottomMargin = 12.0;
             Theme = "Dark";
             BackgroundOpacity = 0.72;
+            TopBarOpacity = -1.0;
             AutoHide = false;
             HideWindowsTaskbar = false;
             ShowDock = true;
@@ -104,6 +106,8 @@ namespace MyDock
                         DockConfig cfg = (DockConfig)serializer.Deserialize(fs);
                         if (cfg.PinnedApps == null)
                             cfg.PinnedApps = new List<PinnedApp>();
+                        if (cfg.TopBarOpacity < 0)
+                            cfg.TopBarOpacity = cfg.BackgroundOpacity;
                         return cfg;
                     }
                 }
@@ -113,6 +117,7 @@ namespace MyDock
             }
 
             DockConfig defaults = CreateDefault();
+            if (defaults.TopBarOpacity < 0) defaults.TopBarOpacity = defaults.BackgroundOpacity;
             defaults.Save();
             return defaults;
         }

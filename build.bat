@@ -29,6 +29,7 @@ echo Compilando MyDock.exe...
   "%~dp0SystemServices.cs" ^
   "%~dp0HardwareMonitor.cs" ^
   "%~dp0DockWindow.cs" ^
+  "%~dp0WindowPreviewPopup.cs" ^
   "%~dp0TopBarWindow.cs" ^
   "%~dp0TopBarFlyouts.cs" ^
   "%~dp0SettingsWindow.cs" ^

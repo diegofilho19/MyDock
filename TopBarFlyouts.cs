@@ -2602,7 +2602,7 @@ namespace MyDock
             }));
         }
 
-        public SystemMenuPopupWindow(DockConfig config, DockWindow dock, double leftX, double topY)
+        public SystemMenuPopupWindow(DockConfig config, DockWindow dock, TopBarWindow topBar, double leftX, double topY)
         {
             WindowStyle = WindowStyle.None;
             AllowsTransparency = true;
@@ -2677,6 +2677,35 @@ namespace MyDock
                 "Abrir Menu Iniciar do Windows",
                 fgBrush, hoverBrush,
                 delegate { SafeClose(); Win32Interop.SendWinKey(); }));
+
+            if (topBar != null)
+            {
+                root.Children.Add(CreateMenuRow(
+                    VectorIcons.CreateWifiIcon(fgBrush, true),
+                    "Central de Controle",
+                    fgBrush, hoverBrush,
+                    delegate { SafeClose(); topBar.OpenControlCenter(); }));
+
+                root.Children.Add(CreateMenuRow(
+                    VectorIcons.CreatePathIcon("M3,12 H7 L10,5 L14,19 L17,12 H21", 14, fgBrush, true),
+                    "Monitor do Sistema",
+                    fgBrush, hoverBrush,
+                    delegate { SafeClose(); topBar.OpenSystemMonitor(); }));
+
+                root.Children.Add(CreateMenuRow(
+                    VectorIcons.CreatePathIcon("M4,6 H20 V20 H4 Z M4,10 H20 M8,3 V6 M16,3 V6", 14, fgBrush, true),
+                    "Calendário",
+                    fgBrush, hoverBrush,
+                    delegate { SafeClose(); topBar.OpenCalendar(); }));
+
+                root.Children.Add(CreateMenuRow(
+                    VectorIcons.CreateChevronDownIcon(fgBrush),
+                    "Bandeja de apps ocultos",
+                    fgBrush, hoverBrush,
+                    delegate { SafeClose(); topBar.OpenTrayOverflow(); }));
+
+                root.Children.Add(new Border { Height = 1, Background = divBrush, Margin = new Thickness(4, 6, 4, 6) });
+            }
 
             root.Children.Add(CreateMenuRow(
                 VectorIcons.CreatePathIcon("M12,15 A3,3 0 1,0 12,9 A3,3 0 1,0 12,15 M19.4,15 A1.6,1.6 0 0,0 19.7,16.8 L19.8,16.9 A2,2 0 1,1 16.9,19.8 L16.8,19.7 A1.6,1.6 0 0,0 15,19.4 A1.6,1.6 0 0,0 14,20.9 V21 A2,2 0 1,1 10,21 V20.9 A1.6,1.6 0 0,0 9,19.4 A1.6,1.6 0 0,0 7.2,19.7 L7.1,19.8 A2,2 0 1,1 4.2,16.9 L4.3,16.8 A1.6,1.6 0 0,0 4.6,15 A1.6,1.6 0 0,0 3.1,14 H3 A2,2 0 1,1 3,10 H3.1 A1.6,1.6 0 0,0 4.6,9 A1.6,1.6 0 0,0 4.3,7.2 L4.2,7.1 A2,2 0 1,1 7.1,4.2 L7.2,4.3 A1.6,1.6 0 0,0 9,4.6 A1.6,1.6 0 0,0 10,3.1 V3 A2,2 0 1,1 14,3 V3.1 A1.6,1.6 0 0,0 15,4.6 A1.6,1.6 0 0,0 16.8,4.3 L16.9,4.2 A2,2 0 1,1 19.8,7.1 L19.7,7.2 A1.6,1.6 0 0,0 19.4,9 A1.6,1.6 0 0,0 20.9,10 H21 A2,2 0 1,1 21,14 H20.9 A1.6,1.6 0 0,0 19.4,15 Z", 14, fgBrush, true),

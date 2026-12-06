@@ -65,6 +65,11 @@ namespace MyDock
         private double _effectiveIconSize = 48.0;
         private SettingsWindow _settingsWindow = null;
         private TopBarWindow _topBar = null;
+        private WindowPreviewPopup _previewPopup = null;
+        private DockEntry _pendingPreviewEntry = null;
+        private DockEntry _activePreviewEntry = null;
+        private DateTime _hoverChangedAt = DateTime.MinValue;
+        private DateTime _leftDockAt = DateTime.MinValue;
 
         public DockConfig Config { get { return _config; } }
 
@@ -257,6 +262,11 @@ namespace MyDock
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             CompositionTarget.Rendering -= OnRenderFrame;
             _refreshTimer.Stop();
+            if (_previewPopup != null)
+            {
+                try { _previewPopup.Close(); } catch { }
+                _previewPopup = null;
+            }
             if (_config.HideWindowsTaskbar)
             {
                 Win32Interop.SetTaskbarVisibility(true);
@@ -571,6 +581,11 @@ namespace MyDock
 
         private void ActivateOrLaunch(DockEntry entry, bool forceNewInstance)
         {
+            if (_previewPopup != null && _previewPopup.IsVisible)
+            {
+                _previewPopup.HidePreview();
+                _activePreviewEntry = null;
+            }
             entry.BounceOffset = -10.0;
 
             if (!forceNewInstance && entry.Windows.Count > 0)
@@ -843,30 +858,107 @@ namespace MyDock
                 entry.IconImage.Margin = new Thickness(0, 0, 0, -entry.BounceOffset);
             }
 
-            // 3. Position floating tooltip above hovered icon
+            // 3. Position floating tooltip OR live DWM window preview above hovered icon
+            bool previewActive = (_previewPopup != null && _previewPopup.IsVisible);
+
             if (hoveredEntry != null && hoveredEntry.Container != null)
             {
-                _tooltipText.Text = hoveredEntry.Name;
-                _tooltipBorder.Visibility = Visibility.Visible;
-                _tooltipBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+                _leftDockAt = DateTime.MinValue;
 
-                try
+                if (hoveredEntry.Windows != null && hoveredEntry.Windows.Count > 0)
                 {
-                    Point topCenter = hoveredEntry.IconImage.TranslatePoint(
-                        new Point(hoveredEntry.IconImage.ActualWidth / 2.0, 0),
-                        _overlayCanvas);
-                    double left = topCenter.X - (_tooltipBorder.DesiredSize.Width / 2.0);
-                    double top = topCenter.Y - _tooltipBorder.DesiredSize.Height - 10;
-                    Canvas.SetLeft(_tooltipBorder, left);
-                    Canvas.SetTop(_tooltipBorder, Math.Max(4, top));
+                    // Running app: show live DWM preview after short hover delay
+                    if (_pendingPreviewEntry != hoveredEntry)
+                    {
+                        _pendingPreviewEntry = hoveredEntry;
+                        _hoverChangedAt = DateTime.UtcNow;
+                    }
+
+                    bool delayElapsed = (DateTime.UtcNow - _hoverChangedAt).TotalMilliseconds >= (previewActive ? 60 : 180);
+                    if (delayElapsed && _activePreviewEntry != hoveredEntry)
+                    {
+                        if (_previewPopup == null)
+                        {
+                            _previewPopup = new WindowPreviewPopup(_config);
+                            _previewPopup.PreviewDismissRequested += delegate
+                            {
+                                _activePreviewEntry = null;
+                                _pendingPreviewEntry = null;
+                            };
+                        }
+
+                        try
+                        {
+                            Point iconCenter = hoveredEntry.IconImage.TranslatePoint(
+                                new Point(hoveredEntry.IconImage.ActualWidth / 2.0, 0),
+                                this);
+                            Point dockTop = _dockBorder.TranslatePoint(new Point(0, 0), this);
+                            double anchorX = Left + iconCenter.X;
+                            double anchorY = Top + Math.Min(iconCenter.Y, dockTop.Y);
+                            _previewPopup.ShowForEntry(hoveredEntry, anchorX, anchorY);
+                            _activePreviewEntry = hoveredEntry;
+                        }
+                        catch { }
+                    }
+
+                    // Hide text tooltip when live preview is shown
+                    _tooltipBorder.Visibility = (_previewPopup != null && _previewPopup.IsVisible)
+                        ? Visibility.Collapsed
+                        : Visibility.Visible;
                 }
-                catch
+                else
                 {
+                    // Non-running pinned app: hide live preview and show clean text tooltip
+                    _pendingPreviewEntry = null;
+                    if (_previewPopup != null && _previewPopup.IsVisible && !_previewPopup.IsPointerInside)
+                    {
+                        _previewPopup.HidePreview();
+                        _activePreviewEntry = null;
+                    }
+                    _tooltipBorder.Visibility = Visibility.Visible;
+                }
+
+                if (_tooltipBorder.Visibility == Visibility.Visible)
+                {
+                    _tooltipText.Text = hoveredEntry.Name;
+                    _tooltipBorder.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+
+                    try
+                    {
+                        Point topCenter = hoveredEntry.IconImage.TranslatePoint(
+                            new Point(hoveredEntry.IconImage.ActualWidth / 2.0, 0),
+                            _overlayCanvas);
+                        double left = topCenter.X - (_tooltipBorder.DesiredSize.Width / 2.0);
+                        double top = topCenter.Y - _tooltipBorder.DesiredSize.Height - 10;
+                        Canvas.SetLeft(_tooltipBorder, left);
+                        Canvas.SetTop(_tooltipBorder, Math.Max(4, top));
+                    }
+                    catch { }
                 }
             }
             else
             {
                 _tooltipBorder.Visibility = Visibility.Collapsed;
+                _pendingPreviewEntry = null;
+
+                if (_previewPopup != null && _previewPopup.IsVisible)
+                {
+                    if (_previewPopup.IsPointerInside)
+                    {
+                        _leftDockAt = DateTime.MinValue;
+                    }
+                    else
+                    {
+                        if (_leftDockAt == DateTime.MinValue)
+                            _leftDockAt = DateTime.UtcNow;
+                        else if ((DateTime.UtcNow - _leftDockAt).TotalMilliseconds >= 260)
+                        {
+                            _previewPopup.HidePreview();
+                            _activePreviewEntry = null;
+                            _leftDockAt = DateTime.MinValue;
+                        }
+                    }
+                }
             }
         }
     }
