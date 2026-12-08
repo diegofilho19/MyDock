@@ -1,0 +1,13 @@
+# Binários compilados (publicados via GitHub Releases)
+MyDock.exe
+dist/
+*.zip
+*.tmp
+*.pdb
+*.log
+
+# Pastas de build e IDE
+bin/
+obj/
+.vs/
+.vscode/

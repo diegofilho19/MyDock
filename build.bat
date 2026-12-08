@@ -21,6 +21,9 @@ echo Compilando MyDock.exe...
   /r:"%WINMD%\Windows.Devices.winmd" ^
   /r:"%WINMD%\Windows.Media.winmd" ^
   /r:"%WINMD%\Windows.Storage.winmd" ^
+  /r:"%WINMD%\Windows.UI.winmd" ^
+  /r:"%WINMD%\Windows.Data.winmd" ^
+  /r:"%WINMD%\Windows.ApplicationModel.winmd" ^
   "%~dp0Program.cs" ^
   "%~dp0Win32Interop.cs" ^
   "%~dp0DockConfig.cs" ^

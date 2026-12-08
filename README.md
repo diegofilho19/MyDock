@@ -2,25 +2,65 @@
   <img src="logo.png" alt="MyDock Logo" width="128" />
 </p>
 
-# MyDock
+<h1 align="center">MyDock</h1>
 
-Dock estilo macOS feita sob medida em **C# / WPF (.NET nativo do Windows)** — 100% código aberto local, leve e sem dependências externas.
+<p align="center">
+  Dock e Barra Superior estilo macOS feitas sob medida para <b>Windows 11</b> em C# / WPF (.NET nativo) — leve, 100% open-source e sem dependências externas.
+</p>
+
+---
 
 ## Recursos
-- **Visual translúcido com cantos arredondados** e 3 temas (`Dark`, `Midnight`, `Light`) + ajuste de opacidade.
-- **Zoom suave (60 FPS)** ao passar o mouse sobre os ícones, com tooltip flutuante.
-- **Apps fixados + aplicativos abertos** separados por divisória e com bolinha indicadora nos apps em execução.
-- **Arrastar e soltar (Drag & Drop):** arraste qualquer `.exe` ou atalho `.lnk` para cima da Dock para fixar.
-- **Menu de contexto (botão direito):** abrir nova janela, fechar aplicativo, fixar/desafixar, reordenar ícones e abrir Configurações.
-- **Auto-Hide opcional** (revela a Dock ao encostar o mouse na borda inferior da tela).
-- **Ocultar Barra de Tarefas do Windows (opcional)** — sempre restaurada automaticamente ao sair do MyDock ou pelo ícone da bandeja do sistema.
-- **Iniciar com o Windows (opcional)** — desativado por padrão; você ativa se quiser nas Configurações.
 
-## Como executar
-Basta abrir o arquivo `MyDock.exe` nesta pasta.
+### Dock Inferior
+- **Visual translúcido** com 3 temas (`Escuro`, `Meia-noite`, `Claro`) e **opacidade independente (0% a 100%)**.
+- **Zoom suave (60 FPS)** ao passar o mouse sobre os ícones.
+- **Pré-visualização ao vivo das janelas (DWM)** ao passar o mouse sobre apps abertos, com suporte a múltiplas janelas e botão `✕` para fechar cada uma.
+- **Apps fixados + aplicativos abertos** separados por divisória e com indicador de execução.
+- **Arrastar e soltar (Drag & Drop):** arraste qualquer `.exe` ou atalho `.lnk` direto para a Dock para fixar.
+- **Responsiva a qualquer resolução e DPI**, com opção de **Auto-Hide** e **ocultamento automático em tela cheia**.
 
-## Como recompilar após editar o código
-Execute `build.bat` (usa o compilador nativo `csc.exe` do Windows, sem precisar instalar nada).
+### Barra Superior (Top Bar)
+- **Reserva espaço real no topo (AppBar)** para não cobrir botões de janelas maximizadas, com **opacidade independente (0% a 100%)**.
+- **Relógio centralizado** (com opção de segundos) e popup de **Calendário** ao clicar.
+- **Central de Controle** no canto superior direito com animações suaves:
+  - **Wi-Fi** (ligar/desligar rádio, varredura completa via `wlanapi.dll`, conexão em redes salvas ou novas com senha).
+  - **Bluetooth** (ligar/desligar rádio, dispositivos Clássicos + BLE, varredura de próximos e **porcentagem de bateria dos dispositivos conectados**).
+  - **Brilho da tela** (slider + ajuste pelo scroll do mouse).
+  - **Som** (slider + scroll do mouse + troca de dispositivo de saída: alto-falantes, fone, HDMI, Bluetooth).
+  - **Preview de Mídia** nativo (capa, título, artista/app e controles Anterior / Play-Pause / Próxima).
+  - **Bateria** detalhada e **Opções de Energia (`⏻`)** (Bloquear, Suspender, Hibernar, Sair da conta, Reiniciar e Desligar).
+  - **Notificações do Windows** em card separado logo abaixo, com clique para abrir/focar o app e botão para dispensar/limpar.
+- **Monitor do Sistema (`CPU · RAM`):** clique para ver CPU, RAM, GPU (com uso, VRAM e temperatura via `nvidia-smi`) e SSD/discos ao vivo.
+- **Bandeja de apps ocultos (`⌄`)** e **menu estilizado com botão direito em toda a barra**.
+- **Suporte a múltiplos monitores:** escolha nas Configurações em qual monitor exibir a Dock e a Barra Superior.
 
-## Onde ficam salvas as configurações
-`%AppData%\MyDock\config.xml`
+---
+
+## Download
+
+Baixe a versão mais recente na aba **[Releases](https://github.com/diegofilho19/MyDock/releases)**:
+- **`MyDock-Setup-vX.X.X.exe`** — Instalador para Windows (não precisa de administrador, cria atalhos e desinstalador).
+- **`MyDock-Portable-vX.X.X.zip`** — Versão portátil (extraia e execute `MyDock.exe`).
+
+> Todos os binários das Releases são compilados automaticamente via **GitHub Actions** a partir deste repositório, acompanhados do arquivo `SHA256SUMS.txt`.
+
+---
+
+## Como compilar do código-fonte
+
+Não é necessário instalar Visual Studio nem SDK externo — o projeto usa o compilador nativo do `.NET Framework 4.8` presente no Windows 10/11:
+
+```bat
+git clone https://github.com/diegofilho19/MyDock.git
+cd MyDock
+build.bat
+```
+
+O executável `MyDock.exe` será gerado na raiz da pasta.
+
+## Configurações
+As preferências do usuário são salvas em `%AppData%\MyDock\config.xml`.
+
+## Licença
+Distribuído sob a licença [MIT](LICENSE).

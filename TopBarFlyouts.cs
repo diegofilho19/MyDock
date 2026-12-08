@@ -77,6 +77,11 @@ namespace MyDock
             return CreatePathIcon("M12,3 V12 M17.6,6.4 A8,8 0 1,1 6.4,6.4", 15, brush, true);
         }
 
+        public static UIElement CreateBellIcon(Brush brush)
+        {
+            return CreatePathIcon("M18,8 A6,6 0 0,0 6,8 C6,15 3,17 3,17 H21 C21,17 18,15 18,8 M13.7,21 A2,2 0 0,1 10.3,21", 14, brush, true);
+        }
+
         public static double ClampPopupLeft(DockConfig config, Window w, double desiredLeft)
         {
             System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(config.TopBarMonitor);
@@ -507,6 +512,11 @@ namespace MyDock
         private readonly Button _playPauseBtn;
         private bool _mediaIsPlaying = false;
 
+        private readonly StackPanel _notifListPanel;
+        private readonly TextBlock _notifCountBadge;
+        private readonly Button _notifClearBtn;
+        private List<NotificationItemInfo> _currentNotifications = new List<NotificationItemInfo>();
+
         public ControlCenterPopupWindow(DockConfig config, DockWindow dock, double rightX, double topY)
         {
             _config = config;
@@ -905,16 +915,117 @@ namespace MyDock
 
             scroller.Content = root;
             shell.Child = scroller;
-            Content = shell;
+
+            // SECOND CARD BELOW CONTROL CENTER: Notifications Card
+            StackPanel notifRoot = new StackPanel();
+            DockPanel notifHeader = new DockPanel { Margin = new Thickness(2, 0, 2, 8) };
+
+            StackPanel notifRightBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _notifClearBtn = new Button
+            {
+                Content = "Limpar",
+                FontSize = 11,
+                Foreground = _accentBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Margin = new Thickness(0, 0, 8, 0),
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            _notifClearBtn.Click += delegate
+            {
+                List<NotificationItemInfo> snapshot = new List<NotificationItemInfo>(_currentNotifications);
+                _currentNotifications.Clear();
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    NotificationService.ClearAll(snapshot);
+                    Thread.Sleep(150);
+                    Dispatcher.BeginInvoke(new Action(delegate { LoadNotificationsAsync(); }));
+                });
+            };
+
+            Button openWinNotifBtn = new Button
+            {
+                Content = "Win+N",
+                FontSize = 11,
+                Foreground = _subBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Abrir Central de Notificações do Windows"
+            };
+            openWinNotifBtn.Click += delegate
+            {
+                SafeClose();
+                Win32Interop.SendWinCombo(0x4E /* N */);
+            };
+
+            notifRightBtns.Children.Add(_notifClearBtn);
+            notifRightBtns.Children.Add(openWinNotifBtn);
+            DockPanel.SetDock(notifRightBtns, Dock.Right);
+            notifHeader.Children.Add(notifRightBtns);
+
+            StackPanel notifLeftHdr = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Border bellWrap = new Border { Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center, Child = VectorIcons.CreateBellIcon(_fgBrush) };
+            TextBlock notifTitle = new TextBlock
+            {
+                Text = "Notificações",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _notifCountBadge = new TextBlock
+            {
+                Text = "",
+                FontSize = 11,
+                Foreground = _subBrush,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            notifLeftHdr.Children.Add(bellWrap);
+            notifLeftHdr.Children.Add(notifTitle);
+            notifLeftHdr.Children.Add(_notifCountBadge);
+            notifHeader.Children.Add(notifLeftHdr);
+            notifRoot.Children.Add(notifHeader);
+
+            _notifListPanel = new StackPanel();
+            ScrollViewer notifScroll = new ScrollViewer
+            {
+                MaxHeight = 195,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = _notifListPanel
+            };
+            notifRoot.Children.Add(notifScroll);
+
+            Border notifShell = new Border
+            {
+                Background = bgBrush,
+                BorderBrush = borderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16),
+                Padding = new Thickness(14, 12, 14, 12),
+                Margin = new Thickness(8, 0, 8, 8),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 },
+                Child = notifRoot
+            };
+
+            shell.Margin = new Thickness(8, 8, 8, 8);
+            StackPanel outerStack = new StackPanel();
+            outerStack.Children.Add(shell);
+            outerStack.Children.Add(notifShell);
+            Content = outerStack;
 
             Loaded += delegate
             {
                 Left = VectorIcons.ClampPopupLeft(_config, this, rightX - ActualWidth);
                 Top = topY + 4;
                 Activate();
-                VectorIcons.AnimatePopupEntrance(shell);
+                VectorIcons.AnimatePopupEntrance(outerStack);
                 LoadInitialHeaderInfo();
                 LoadMediaAsync();
+                LoadNotificationsAsync();
             };
 
             Closing += delegate { _isClosing = true; };
@@ -1563,6 +1674,188 @@ namespace MyDock
                         };
 
                         _btListPanel.Children.Add(row);
+                    }
+                }));
+            });
+        }
+
+        private void LoadNotificationsAsync()
+        {
+            _notifListPanel.Children.Clear();
+            _notifListPanel.Children.Add(new TextBlock
+            {
+                Text = "Verificando notificações...",
+                FontSize = 11.5,
+                Foreground = _subBrush,
+                Margin = new Thickness(2, 6, 2, 6)
+            });
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool granted;
+                List<NotificationItemInfo> items = NotificationService.GetNotifications(out granted);
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    if (!IsLoaded) return;
+                    _notifListPanel.Children.Clear();
+
+                    if (granted && items.Count > 0)
+                    {
+                        _currentNotifications = items;
+                        _notifCountBadge.Text = "(" + items.Count + ")";
+                        _notifClearBtn.Visibility = Visibility.Visible;
+
+                        foreach (NotificationItemInfo n in items)
+                        {
+                            NotificationItemInfo captured = n;
+                            Border card = new Border
+                            {
+                                Background = _cardBrush,
+                                CornerRadius = new CornerRadius(10),
+                                Padding = new Thickness(10, 8, 10, 8),
+                                Margin = new Thickness(0, 0, 0, 6),
+                                Cursor = Cursors.Hand,
+                                ToolTip = "Clique para abrir " + captured.AppName
+                            };
+                            card.MouseEnter += delegate { card.Background = _hoverBrush; };
+                            card.MouseLeave += delegate { card.Background = _cardBrush; };
+                            card.MouseLeftButtonUp += delegate
+                            {
+                                SafeClose();
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    NotificationService.OpenNotificationApp(captured);
+                                    NotificationService.RemoveNotification(captured.Id);
+                                });
+                            };
+
+                            StackPanel sp = new StackPanel();
+
+                            DockPanel top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+                            Border dismissBtn = new Border
+                            {
+                                Width = 20,
+                                Height = 20,
+                                CornerRadius = new CornerRadius(5),
+                                Background = Brushes.Transparent,
+                                Cursor = Cursors.Hand,
+                                ToolTip = "Dispensar notificação",
+                                Child = new TextBlock { Text = "✕", FontSize = 10.5, Foreground = _subBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center }
+                            };
+                            dismissBtn.MouseEnter += delegate
+                            {
+                                dismissBtn.Background = new SolidColorBrush(Color.FromArgb(75, 239, 68, 68));
+                                ((TextBlock)dismissBtn.Child).Foreground = Brushes.White;
+                            };
+                            dismissBtn.MouseLeave += delegate
+                            {
+                                dismissBtn.Background = Brushes.Transparent;
+                                ((TextBlock)dismissBtn.Child).Foreground = _subBrush;
+                            };
+                            dismissBtn.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+                            {
+                                e.Handled = true;
+                                ThreadPool.QueueUserWorkItem(delegate
+                                {
+                                    NotificationService.RemoveNotification(captured.Id);
+                                    Thread.Sleep(120);
+                                    Dispatcher.BeginInvoke(new Action(delegate { LoadNotificationsAsync(); }));
+                                });
+                            };
+                            DockPanel.SetDock(dismissBtn, Dock.Right);
+
+                            TextBlock timeTxt = new TextBlock
+                            {
+                                Text = captured.TimeText,
+                                FontSize = 10.5,
+                                Foreground = _subBrush,
+                                Margin = new Thickness(0, 0, 6, 0),
+                                VerticalAlignment = VerticalAlignment.Center
+                            };
+                            DockPanel.SetDock(timeTxt, Dock.Right);
+
+                            TextBlock appTxt = new TextBlock
+                            {
+                                Text = captured.AppName,
+                                FontSize = 10.5,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = _accentBrush,
+                                VerticalAlignment = VerticalAlignment.Center,
+                                TextTrimming = TextTrimming.CharacterEllipsis
+                            };
+
+                            top.Children.Add(dismissBtn);
+                            top.Children.Add(timeTxt);
+                            top.Children.Add(appTxt);
+                            sp.Children.Add(top);
+
+                            sp.Children.Add(new TextBlock
+                            {
+                                Text = captured.Title,
+                                FontSize = 12,
+                                FontWeight = FontWeights.SemiBold,
+                                Foreground = _fgBrush,
+                                TextWrapping = TextWrapping.Wrap,
+                                MaxHeight = 36,
+                                TextTrimming = TextTrimming.CharacterEllipsis
+                            });
+
+                            if (!string.IsNullOrEmpty(captured.Body))
+                            {
+                                sp.Children.Add(new TextBlock
+                                {
+                                    Text = captured.Body,
+                                    FontSize = 11,
+                                    Foreground = _subBrush,
+                                    TextWrapping = TextWrapping.Wrap,
+                                    MaxHeight = 34,
+                                    TextTrimming = TextTrimming.CharacterEllipsis,
+                                    Margin = new Thickness(0, 2, 0, 0)
+                                });
+                            }
+
+                            card.Child = sp;
+                            _notifListPanel.Children.Add(card);
+                        }
+                    }
+                    else
+                    {
+                        _notifCountBadge.Text = "";
+                        _notifClearBtn.Visibility = Visibility.Collapsed;
+
+                        StackPanel empty = new StackPanel { Margin = new Thickness(0, 6, 0, 2) };
+                        empty.Children.Add(new TextBlock
+                        {
+                            Text = granted ? "Nenhuma notificação no momento." : "Notificações do Windows",
+                            FontSize = 12,
+                            Foreground = _subBrush,
+                            HorizontalAlignment = HorizontalAlignment.Center,
+                            Margin = new Thickness(0, 2, 0, 8)
+                        });
+
+                        Grid btns = new Grid();
+                        btns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        btns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                        btns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                        Button openCenter = CreateFooterBtn("Abrir Central (Win+N)", _cardBrush, _fgBrush, delegate
+                        {
+                            SafeClose();
+                            Win32Interop.SendWinCombo(0x4E /* N */);
+                        });
+                        Button cfgNotif = CreateFooterBtn("Config. Notificações", _cardBrush, _fgBrush, delegate
+                        {
+                            SafeClose();
+                            OpenUri("ms-settings:notifications");
+                        });
+
+                        Grid.SetColumn(openCenter, 0);
+                        Grid.SetColumn(cfgNotif, 2);
+                        btns.Children.Add(openCenter);
+                        btns.Children.Add(cfgNotif);
+                        empty.Children.Add(btns);
+
+                        _notifListPanel.Children.Add(empty);
                     }
                 }));
             });

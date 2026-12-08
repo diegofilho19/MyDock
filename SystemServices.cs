@@ -14,6 +14,8 @@ using Windows.Devices.Radios;
 using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
+using Windows.UI.Notifications;
+using Windows.UI.Notifications.Management;
 
 namespace MyDock
 {
@@ -1317,6 +1319,206 @@ namespace MyDock
                 return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
             });
             return list;
+        }
+    }
+
+    public class NotificationItemInfo
+    {
+        public uint Id { get; set; }
+        public string AppName { get; set; }
+        public string AppUserModelId { get; set; }
+        public string Title { get; set; }
+        public string Body { get; set; }
+        public string TimeText { get; set; }
+    }
+
+    public static class NotificationService
+    {
+        private static readonly HashSet<uint> _dismissedIds = new HashSet<uint>();
+        private static readonly object _dismissLock = new object();
+
+        public static List<NotificationItemInfo> GetNotifications(out bool accessGranted)
+        {
+            accessGranted = false;
+            List<NotificationItemInfo> list = new List<NotificationItemInfo>();
+            try
+            {
+                UserNotificationListener listener = UserNotificationListener.Current;
+                if (listener == null) return list;
+
+                UserNotificationListenerAccessStatus status = listener.GetAccessStatus();
+                if (status == UserNotificationListenerAccessStatus.Unspecified)
+                {
+                    status = WinRtHelper.AwaitOp(listener.RequestAccessAsync(), 1200);
+                }
+                if (status != UserNotificationListenerAccessStatus.Allowed)
+                    return list;
+
+                accessGranted = true;
+                IReadOnlyList<UserNotification> notifs = WinRtHelper.AwaitOp(
+                    listener.GetNotificationsAsync(NotificationKinds.Toast), 1500);
+                if (notifs == null) return list;
+
+                foreach (UserNotification n in notifs)
+                {
+                    try
+                    {
+                        lock (_dismissLock)
+                        {
+                            if (_dismissedIds.Contains(n.Id)) continue;
+                        }
+
+                        string appName = "Windows";
+                        string aumid = "";
+                        if (n.AppInfo != null)
+                        {
+                            aumid = n.AppInfo.AppUserModelId ?? "";
+                            if (n.AppInfo.DisplayInfo != null && !string.IsNullOrEmpty(n.AppInfo.DisplayInfo.DisplayName))
+                                appName = n.AppInfo.DisplayInfo.DisplayName;
+                        }
+
+                        string title = "";
+                        string body = "";
+                        if (n.Notification != null && n.Notification.Visual != null)
+                        {
+                            NotificationBinding binding = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric);
+                            if (binding != null)
+                            {
+                                IReadOnlyList<AdaptiveNotificationText> texts = binding.GetTextElements();
+                                if (texts != null && texts.Count > 0)
+                                {
+                                    title = texts[0].Text ?? "";
+                                    StringBuilder bodySb = new StringBuilder();
+                                    for (int i = 1; i < texts.Count; i++)
+                                    {
+                                        if (!string.IsNullOrEmpty(texts[i].Text))
+                                        {
+                                            if (bodySb.Length > 0) bodySb.Append(" ");
+                                            bodySb.Append(texts[i].Text);
+                                        }
+                                    }
+                                    body = bodySb.ToString();
+                                }
+                            }
+                        }
+
+                        if (string.IsNullOrEmpty(title) && string.IsNullOrEmpty(body))
+                            title = "Nova notificação";
+
+                        list.Add(new NotificationItemInfo
+                        {
+                            Id = n.Id,
+                            AppName = appName,
+                            AppUserModelId = aumid,
+                            Title = title,
+                            Body = body,
+                            TimeText = n.CreationTime.LocalDateTime.ToString("HH:mm")
+                        });
+                    }
+                    catch { }
+                }
+
+                list.Reverse();
+            }
+            catch { }
+            return list;
+        }
+
+        public static void RemoveNotification(uint id)
+        {
+            lock (_dismissLock)
+            {
+                _dismissedIds.Add(id);
+            }
+            try
+            {
+                UserNotificationListener listener = UserNotificationListener.Current;
+                if (listener != null) listener.RemoveNotification(id);
+            }
+            catch { }
+        }
+
+        public static void ClearAll(List<NotificationItemInfo> currentItems)
+        {
+            if (currentItems != null)
+            {
+                lock (_dismissLock)
+                {
+                    foreach (NotificationItemInfo item in currentItems)
+                    {
+                        _dismissedIds.Add(item.Id);
+                    }
+                }
+            }
+            try
+            {
+                UserNotificationListener listener = UserNotificationListener.Current;
+                if (listener != null)
+                {
+                    if (currentItems != null)
+                    {
+                        foreach (NotificationItemInfo item in currentItems)
+                        {
+                            try { listener.RemoveNotification(item.Id); } catch { }
+                        }
+                    }
+                    listener.ClearNotifications();
+                }
+            }
+            catch { }
+        }
+
+        public static void OpenNotificationApp(NotificationItemInfo item)
+        {
+            if (item == null) return;
+
+            // 1. Try focusing an already open window matching this app
+            try
+            {
+                List<RunningWindowInfo> wins = WindowTracker.GetOpenWindows(IntPtr.Zero);
+                foreach (RunningWindowInfo w in wins)
+                {
+                    if ((!string.IsNullOrEmpty(item.AppName) &&
+                         (w.AppName.IndexOf(item.AppName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                          item.AppName.IndexOf(w.AppName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                          w.Title.IndexOf(item.AppName, StringComparison.OrdinalIgnoreCase) >= 0)))
+                    {
+                        Win32Interop.FocusOrToggleWindow(w.Hwnd);
+                        return;
+                    }
+                }
+            }
+            catch { }
+
+            // 2. Launch via AppUserModelId (works for UWP/Store apps and registered Win32 apps)
+            if (!string.IsNullOrEmpty(item.AppUserModelId))
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", "shell:AppsFolder\\" + item.AppUserModelId) { UseShellExecute = true });
+                    return;
+                }
+                catch { }
+            }
+
+            // 3. Fallback: match installed Start Menu apps by name
+            if (!string.IsNullOrEmpty(item.AppName))
+            {
+                try
+                {
+                    List<InstalledAppInfo> apps = InstalledAppsService.GetInstalledApps(false);
+                    foreach (InstalledAppInfo app in apps)
+                    {
+                        if (app.Name.IndexOf(item.AppName, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            item.AppName.IndexOf(app.Name, StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            Process.Start(new ProcessStartInfo(app.ShortcutPath) { UseShellExecute = true });
+                            return;
+                        }
+                    }
+                }
+                catch { }
+            }
         }
     }
 }
