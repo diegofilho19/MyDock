@@ -34,6 +34,7 @@
 - **Monitor do Sistema (`CPU · RAM`):** clique para ver CPU, RAM, GPU (com uso, VRAM e temperatura via `nvidia-smi`) e SSD/discos ao vivo.
 - **Bandeja de apps ocultos (`⌄`)** e **menu estilizado com botão direito em toda a barra**.
 - **Suporte a múltiplos monitores:** escolha nas Configurações em qual monitor exibir a Dock e a Barra Superior.
+- **Alt+Tab customizado estilo macOS:** pílula translúcida centralizada com ícones em destaque, nome do app, **miniatura ao vivo (DWM)** acima e atalho `Del` para fechar janelas.
 
 ---
 

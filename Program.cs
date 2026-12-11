@@ -54,10 +54,13 @@ namespace MyDock
             DockWindow dock = new DockWindow(config);
             TopBarWindow topBar = new TopBarWindow(config, dock);
             dock.AttachTopBar(topBar);
+            AltTabManager altTab = new AltTabManager(config, dock);
+            dock.AttachAltTab(altTab);
             TrayManager tray = new TrayManager(dock);
 
             app.Exit += delegate
             {
+                altTab.Dispose();
                 topBar.UnregisterAppBar();
                 Win32Interop.SetTaskbarVisibility(true);
                 tray.Dispose();

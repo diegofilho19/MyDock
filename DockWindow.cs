@@ -65,6 +65,7 @@ namespace MyDock
         private double _effectiveIconSize = 48.0;
         private SettingsWindow _settingsWindow = null;
         private TopBarWindow _topBar = null;
+        private AltTabManager _altTab = null;
         private WindowPreviewPopup _previewPopup = null;
         private DockEntry _pendingPreviewEntry = null;
         private DockEntry _activePreviewEntry = null;
@@ -80,6 +81,15 @@ namespace MyDock
             {
                 _topBar.ApplyTheme();
                 _topBar.SetEnabled(_config.ShowTopBar);
+            }
+        }
+
+        public void AttachAltTab(AltTabManager altTab)
+        {
+            _altTab = altTab;
+            if (_altTab != null)
+            {
+                _altTab.SetEnabled(_config.CustomAltTab);
             }
         }
 
@@ -366,6 +376,10 @@ namespace MyDock
                 _topBar.ApplyTheme();
                 _topBar.SetEnabled(_config.ShowTopBar);
                 _topBar.RepositionForCurrentScreen();
+            }
+            if (_altTab != null)
+            {
+                _altTab.SetEnabled(_config.CustomAltTab);
             }
             if (_config.ShowDock)
             {

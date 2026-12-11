@@ -311,6 +311,12 @@ namespace MyDock
 
             // SECTION 4: SISTEMA
             StackPanel sysCard = CreateSectionCard(content, "Sistema");
+            AddToggleSwitch(sysCard, "Alt+Tab customizado (estilo macOS)", "Substitui o Alt+Tab padrão por uma pílula translúcida com ícones grandes", _config.CustomAltTab, delegate(bool v)
+            {
+                _config.CustomAltTab = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
             AddToggleSwitch(sysCard, "Ocultar Barra de Tarefas do Windows", "Usa apenas o MyDock (restaura automaticamente ao sair)", _config.HideWindowsTaskbar, delegate(bool v)
             {
                 _config.HideWindowsTaskbar = v;

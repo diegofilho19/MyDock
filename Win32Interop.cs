@@ -87,6 +87,18 @@ namespace MyDock
         public static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        public static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern void SwitchToThisWindow(IntPtr hWnd, bool fAltTab);
+
+        [DllImport("user32.dll")]
+        public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
         public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
@@ -406,6 +418,43 @@ namespace MyDock
             }
         }
 
+        public static void ForceForegroundWindow(IntPtr hWnd)
+        {
+            if (hWnd == IntPtr.Zero) return;
+
+            IntPtr fg = GetForegroundWindow();
+            uint curThread = GetCurrentThreadId();
+            uint fgPid;
+            uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out fgPid) : 0;
+            uint targetPid;
+            uint targetThread = GetWindowThreadProcessId(hWnd, out targetPid);
+
+            bool attachedFg = false;
+            bool attachedTarget = false;
+            try
+            {
+                if (fgThread != 0 && fgThread != curThread)
+                    attachedFg = AttachThreadInput(curThread, fgThread, true);
+                if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
+                    attachedTarget = AttachThreadInput(curThread, targetThread, true);
+
+                if (IsIconic(hWnd))
+                {
+                    ShowWindow(hWnd, SW_RESTORE);
+                }
+
+                BringWindowToTop(hWnd);
+                SetForegroundWindow(hWnd);
+                SwitchToThisWindow(hWnd, true);
+            }
+            catch { }
+            finally
+            {
+                if (attachedTarget) AttachThreadInput(curThread, targetThread, false);
+                if (attachedFg) AttachThreadInput(curThread, fgThread, false);
+            }
+        }
+
         public static void FocusOrToggleWindow(IntPtr hWnd)
         {
             if (hWnd == IntPtr.Zero) return;
@@ -417,11 +466,7 @@ namespace MyDock
             }
             else
             {
-                if (IsIconic(hWnd))
-                {
-                    ShowWindow(hWnd, SW_RESTORE);
-                }
-                SetForegroundWindow(hWnd);
+                ForceForegroundWindow(hWnd);
             }
         }
     }

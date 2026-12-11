@@ -6,8 +6,9 @@ dist/
 *.pdb
 *.log
 
-# Pastas de build e IDE
+# Pastas de build, IDE e mídia local
 bin/
 obj/
 .vs/
 .vscode/
+marketing/

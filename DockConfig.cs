@@ -52,6 +52,7 @@ namespace MyDock
         public bool AutoHideOnFullscreen { get; set; }
         public bool ShowRunningApps { get; set; }
         public bool StartWithWindows { get; set; }
+        public bool CustomAltTab { get; set; }
         public List<PinnedApp> PinnedApps { get; set; }
 
         public DockConfig()
@@ -76,6 +77,7 @@ namespace MyDock
             AutoHideOnFullscreen = true;
             ShowRunningApps = true;
             StartWithWindows = false;
+            CustomAltTab = true;
             PinnedApps = new List<PinnedApp>();
         }
 

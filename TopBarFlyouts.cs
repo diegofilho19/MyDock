@@ -111,6 +111,10 @@ namespace MyDock
 
             DoubleAnimation fade = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
             DoubleAnimation slide = new DoubleAnimation(-10.0, 0.0, dur) { EasingFunction = ease };
+            slide.Completed += delegate
+            {
+                shell.RenderTransform = null;
+            };
 
             shell.BeginAnimation(UIElement.OpacityProperty, fade);
             tt.BeginAnimation(TranslateTransform.YProperty, slide);
@@ -531,6 +535,9 @@ namespace MyDock
             Width = 356;
             MaxHeight = SystemParameters.PrimaryScreenHeight - 80;
             SizeToContent = SizeToContent.Height;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
             bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
             VectorIcons.ApplyModernScrollBar(this, isLight);
@@ -550,16 +557,24 @@ namespace MyDock
             _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
             _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
 
-            Border shell = new Border
+            // Keep DropShadowEffect on a sibling layer so WPF never rasterizes/blurs child text
+            Grid shellWrap = new Grid { Margin = new Thickness(8) };
+            Border shellShadow = new Border
             {
                 Background = bgBrush,
+                CornerRadius = new CornerRadius(16),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+            Border shell = new Border
+            {
+                Background = Brushes.Transparent,
                 BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(16),
-                Padding = new Thickness(14),
-                Margin = new Thickness(8),
-                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+                Padding = new Thickness(14)
             };
+            shellWrap.Children.Add(shellShadow);
+            shellWrap.Children.Add(shell);
 
             ScrollViewer scroller = new ScrollViewer
             {
@@ -999,22 +1014,29 @@ namespace MyDock
             };
             notifRoot.Children.Add(notifScroll);
 
-            Border notifShell = new Border
+            // Keep DropShadowEffect on a sibling layer so notifications text stays 100% sharp
+            Grid notifWrap = new Grid { Margin = new Thickness(8, 0, 8, 8) };
+            Border notifShadow = new Border
             {
                 Background = bgBrush,
+                CornerRadius = new CornerRadius(16),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+            Border notifShell = new Border
+            {
+                Background = Brushes.Transparent,
                 BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(16),
                 Padding = new Thickness(14, 12, 14, 12),
-                Margin = new Thickness(8, 0, 8, 8),
-                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 },
                 Child = notifRoot
             };
+            notifWrap.Children.Add(notifShadow);
+            notifWrap.Children.Add(notifShell);
 
-            shell.Margin = new Thickness(8, 8, 8, 8);
             StackPanel outerStack = new StackPanel();
-            outerStack.Children.Add(shell);
-            outerStack.Children.Add(notifShell);
+            outerStack.Children.Add(shellWrap);
+            outerStack.Children.Add(notifWrap);
             Content = outerStack;
 
             Loaded += delegate
