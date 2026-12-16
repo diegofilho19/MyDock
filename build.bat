@@ -27,6 +27,8 @@ echo Compilando MyDock.exe...
   "%~dp0Program.cs" ^
   "%~dp0Win32Interop.cs" ^
   "%~dp0DockConfig.cs" ^
+  "%~dp0ThemePalette.cs" ^
+  "%~dp0LiquidGlassEngine.cs" ^
   "%~dp0IconExtractor.cs" ^
   "%~dp0WindowTracker.cs" ^
   "%~dp0SystemServices.cs" ^

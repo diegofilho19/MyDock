@@ -179,6 +179,57 @@ namespace MyDock
         [DllImport("dwmapi.dll")]
         public static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct AccentPolicy
+        {
+            public int AccentState;
+            public int AccentFlags;
+            public uint GradientColor;
+            public int AnimationId;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WindowCompositionAttributeData
+        {
+            public int Attribute;
+            public IntPtr Data;
+            public int SizeOfData;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WindowCompositionAttributeData data);
+
+        public static void SetAcrylicBlur(IntPtr hWnd, bool enable, uint abgrTintColor)
+        {
+            if (hWnd == IntPtr.Zero) return;
+            try
+            {
+                AccentPolicy accent = new AccentPolicy();
+                accent.AccentState = enable ? 4 /* ACCENT_ENABLE_ACRYLICBLURBEHIND */ : 0 /* ACCENT_DISABLED */;
+                accent.AccentFlags = enable ? 2 : 0;
+                accent.GradientColor = abgrTintColor;
+
+                int size = Marshal.SizeOf(accent);
+                IntPtr ptr = Marshal.AllocHGlobal(size);
+                try
+                {
+                    Marshal.StructureToPtr(accent, ptr, false);
+                    WindowCompositionAttributeData data = new WindowCompositionAttributeData
+                    {
+                        Attribute = 19 /* WCA_ACCENT_POLICY */,
+                        Data = ptr,
+                        SizeOfData = size
+                    };
+                    SetWindowCompositionAttribute(hWnd, ref data);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(ptr);
+                }
+            }
+            catch { }
+        }
+
         public static void SetRoundedCorners(IntPtr hWnd)
         {
             try

@@ -47,6 +47,9 @@ namespace MyDock
         private readonly DispatcherTimer _refreshTimer;
         private readonly StackPanel _itemsPanel;
         private readonly Border _dockBorder;
+        private readonly Grid _dockGlassHost;
+        private readonly Border _dockSpecularOverlay;
+        private readonly RadialGradientBrush _specularBrush;
         private readonly Border _tooltipBorder;
         private readonly TextBlock _tooltipText;
         private readonly Canvas _overlayCanvas;
@@ -143,19 +146,46 @@ namespace MyDock
             };
             _overlayCanvas.Children.Add(_tooltipBorder);
 
-            // Main frosted-glass dock pill
+            // Main frosted-glass / Liquid Glass dock pill
             _itemsPanel = new StackPanel();
             _itemsPanel.Orientation = Orientation.Horizontal;
             _itemsPanel.VerticalAlignment = VerticalAlignment.Bottom;
             _itemsPanel.HorizontalAlignment = HorizontalAlignment.Center;
+            _itemsPanel.Margin = new Thickness(12, 8, 12, 6);
+
+            _dockGlassHost = new Grid { IsHitTestVisible = false };
+
+            // Dynamic macOS Tahoe specular light that follows the mouse cursor across the glass pill
+            _specularBrush = new RadialGradientBrush
+            {
+                RadiusX = 0.28,
+                RadiusY = 0.95,
+                GradientOrigin = new Point(0.5, 0.0),
+                Center = new Point(0.5, 0.0)
+            };
+            _specularBrush.GradientStops.Add(new GradientStop(Color.FromArgb(85, 255, 255, 255), 0.0));
+            _specularBrush.GradientStops.Add(new GradientStop(Color.FromArgb(0, 255, 255, 255), 1.0));
+
+            _dockSpecularOverlay = new Border
+            {
+                CornerRadius = new CornerRadius(20),
+                Background = _specularBrush,
+                IsHitTestVisible = false,
+                Opacity = 0.0
+            };
+
+            Grid dockInnerGrid = new Grid();
+            dockInnerGrid.Children.Add(_dockGlassHost);
+            dockInnerGrid.Children.Add(_dockSpecularOverlay);
+            dockInnerGrid.Children.Add(_itemsPanel);
 
             _dockBorder = new Border();
             _dockBorder.HorizontalAlignment = HorizontalAlignment.Center;
             _dockBorder.VerticalAlignment = VerticalAlignment.Bottom;
             _dockBorder.CornerRadius = new CornerRadius(20);
             _dockBorder.BorderThickness = new Thickness(1.2);
-            _dockBorder.Padding = new Thickness(12, 8, 12, 6);
-            _dockBorder.Child = _itemsPanel;
+            _dockBorder.Padding = new Thickness(0);
+            _dockBorder.Child = dockInnerGrid;
             _dockBorder.Effect = new DropShadowEffect
             {
                 Color = Colors.Black,
@@ -320,6 +350,22 @@ namespace MyDock
             Left = curLeft;
             _dockBorder.Margin = new Thickness(0, 0, 0, _config.BottomMargin);
             _dockBorder.MaxWidth = Math.Max(200, curW - 24);
+            if (ThemePalette.IsLiquidTheme(_config.Theme) && _config.BackgroundOpacity > 0.01)
+            {
+                RefreshDockLiquidBackdrop(ThemePalette.IsLightTheme(_config.Theme));
+            }
+        }
+
+        private void RefreshDockLiquidBackdrop(bool isLight)
+        {
+            try
+            {
+                // Use pure translucent Liquid Glass layers on the Dock so live Wallpaper Engine
+                // and windows underneath show through cleanly without stale static wallpaper or stretching.
+                _dockGlassHost.Children.Clear();
+                _dockGlassHost.Children.Add(LiquidGlassEngine.CreateLiquidGlassSurface(null, isLight, 20.0, _config.BackgroundOpacity));
+            }
+            catch { }
         }
 
         private double ComputeEffectiveIconSize(int itemCount)
@@ -340,35 +386,26 @@ namespace MyDock
         public void ApplyConfig()
         {
             byte alpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(_config.BackgroundOpacity * 255.0)));
-            byte borderAlphaLight = alpha == 0 ? (byte)0 : (byte)140;
-            byte borderAlphaMid = alpha == 0 ? (byte)0 : (byte)85;
-            byte borderAlphaDark = alpha == 0 ? (byte)0 : (byte)75;
+            ThemePalette pal = ThemePalette.Get(_config.Theme);
 
-            if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
+            _dockGlassHost.Children.Clear();
+            if (pal.IsLiquid && alpha > 0)
             {
-                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 242, 244, 248));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaLight, 255, 255, 255));
-                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(235, 245, 245, 248));
-                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(60, 0, 0, 0));
-                _tooltipText.Foreground = new SolidColorBrush(Color.FromRgb(25, 25, 30));
-            }
-            else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
-            {
-                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 12, 16, 28));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaMid, 110, 160, 255));
-                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(230, 14, 20, 36));
-                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(85, 110, 160, 255));
-                _tooltipText.Foreground = Brushes.White;
+                _dockBorder.Background = Brushes.Transparent;
+                _dockBorder.BorderBrush = ThemePalette.CreateDockBorder(_config.Theme, alpha);
+                _dockBorder.BorderThickness = new Thickness(1.5);
+                RefreshDockLiquidBackdrop(pal.IsLight);
             }
             else
             {
-                // Default Dark Glass
-                _dockBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 24, 24, 28));
-                _dockBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlphaDark, 255, 255, 255));
-                _tooltipBorder.Background = new SolidColorBrush(Color.FromArgb(225, 28, 28, 32));
-                _tooltipBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(75, 255, 255, 255));
-                _tooltipText.Foreground = Brushes.White;
+                _dockBorder.Background = ThemePalette.CreateDockBackground(_config.Theme, alpha);
+                _dockBorder.BorderBrush = ThemePalette.CreateDockBorder(_config.Theme, alpha);
+                _dockBorder.BorderThickness = new Thickness(1.2);
+                _dockSpecularOverlay.Opacity = 0.0;
             }
+            _tooltipBorder.Background = pal.PopupBg;
+            _tooltipBorder.BorderBrush = pal.PopupBorder;
+            _tooltipText.Foreground = pal.Fg;
 
             Win32Interop.SetTaskbarVisibility(!_config.HideWindowsTaskbar);
             if (_topBar != null)
@@ -509,7 +546,7 @@ namespace MyDock
             _effectiveIconSize = ComputeEffectiveIconSize(nextEntries.Count);
 
             bool separatorAdded = false;
-            bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            bool isLight = ThemePalette.IsLightTheme(_config.Theme);
 
             foreach (DockEntry entry in nextEntries)
             {
@@ -806,11 +843,24 @@ namespace MyDock
             double hideDistance = _effectiveIconSize + _config.BottomMargin + 36;
             _hideTransform.Y = _hideProgress * hideDistance;
 
-            // 2. macOS Gaussian magnification + smooth lerp
+            // 2. macOS Gaussian magnification + smooth lerp + Liquid Glass mouse specular tracking
             Point mouseInWindow = new Point(-9999, -9999);
             if (_isMouseOverDock && _hideProgress < 0.25)
             {
                 mouseInWindow = Mouse.GetPosition(_rootGrid);
+                if (ThemePalette.IsLiquidTheme(_config.Theme) && _config.BackgroundOpacity > 0.01 && _dockBorder.ActualWidth > 10)
+                {
+                    Point mDock = Mouse.GetPosition(_dockBorder);
+                    double rx = Math.Max(0.05, Math.Min(0.95, mDock.X / _dockBorder.ActualWidth));
+                    _specularBrush.GradientOrigin = new Point(rx, 0.0);
+                    _specularBrush.Center = new Point(rx, 0.15);
+                    _dockSpecularOverlay.Opacity += (0.85 - _dockSpecularOverlay.Opacity) * 0.20;
+                }
+            }
+            else if (_dockSpecularOverlay.Opacity > 0.01)
+            {
+                _dockSpecularOverlay.Opacity *= 0.84;
+                if (_dockSpecularOverlay.Opacity < 0.01) _dockSpecularOverlay.Opacity = 0.0;
             }
 
             double iconBase = _effectiveIconSize;

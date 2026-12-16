@@ -13,7 +13,7 @@
 ## Recursos
 
 ### Dock Inferior
-- **Visual translúcido** com 3 temas (`Escuro`, `Meia-noite`, `Claro`) e **opacidade independente (0% a 100%)**.
+- **Visual translúcido** com 5 temas (`Escuro`, `Meia-noite`, `Claro`, **`Liquid Glass Escuro`** e **`Liquid Glass Claro`**) e **opacidade independente (0% a 100%)**.
 - **Zoom suave (60 FPS)** ao passar o mouse sobre os ícones.
 - **Pré-visualização ao vivo das janelas (DWM)** ao passar o mouse sobre apps abertos, com suporte a múltiplas janelas e botão `✕` para fechar cada uma.
 - **Apps fixados + aplicativos abertos** separados por divisória e com indicador de execução.
@@ -27,7 +27,7 @@
   - **Wi-Fi** (ligar/desligar rádio, varredura completa via `wlanapi.dll`, conexão em redes salvas ou novas com senha).
   - **Bluetooth** (ligar/desligar rádio, dispositivos Clássicos + BLE, varredura de próximos e **porcentagem de bateria dos dispositivos conectados**).
   - **Brilho da tela** (slider + ajuste pelo scroll do mouse).
-  - **Som** (slider + scroll do mouse + troca de dispositivo de saída: alto-falantes, fone, HDMI, Bluetooth).
+  - **Som** (slider + scroll do mouse + troca de dispositivo de saída + **Mixer de volume por aplicativo**).
   - **Preview de Mídia** nativo (capa, título, artista/app e controles Anterior / Play-Pause / Próxima).
   - **Bateria** detalhada e **Opções de Energia (`⏻`)** (Bloquear, Suspender, Hibernar, Sair da conta, Reiniciar e Desligar).
   - **Notificações do Windows** em card separado logo abaixo, com clique para abrir/focar o app e botão para dispensar/limpar.

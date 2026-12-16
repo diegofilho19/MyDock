@@ -391,48 +391,59 @@ namespace MyDock
             };
             parent.Children.Add(lbl);
 
-            Grid g = new Grid { Margin = new Thickness(0, 0, 0, 12) };
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
-            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            // Row 1: Classic themes
+            Grid g1 = new Grid { Margin = new Thickness(0, 0, 0, 8) };
+            g1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            g1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            g1.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
-            string[] themes = new string[] { "Dark", "Midnight", "Light" };
-            string[] labels = new string[] { "Escuro", "Meia-noite", "Claro" };
+            AddThemeOption(g1, 0, "Dark", "Escuro");
+            AddThemeOption(g1, 2, "Midnight", "Meia-noite");
+            AddThemeOption(g1, 4, "Light", "Claro");
+            parent.Children.Add(g1);
 
-            for (int i = 0; i < themes.Length; i++)
-            {
-                string themeKey = themes[i];
-                Border pill = new Border
-                {
-                    CornerRadius = new CornerRadius(9),
-                    Padding = new Thickness(8, 7, 8, 7),
-                    BorderThickness = new Thickness(1.2),
-                    Cursor = Cursors.Hand,
-                    Child = new TextBlock
-                    {
-                        Text = labels[i],
-                        FontSize = 12,
-                        FontWeight = FontWeights.SemiBold,
-                        Foreground = Brushes.White,
-                        HorizontalAlignment = HorizontalAlignment.Center
-                    }
-                };
-                pill.MouseLeftButtonUp += delegate
-                {
-                    _config.Theme = themeKey;
-                    _config.Save();
-                    _dock.ApplyConfig();
-                    RefreshThemeButtons();
-                };
-                _themeButtons[themeKey] = pill;
-                Grid.SetColumn(pill, i * 2);
-                g.Children.Add(pill);
-            }
+            // Row 2: Liquid Glass themes
+            Grid g2 = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+            g2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            g2.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            AddThemeOption(g2, 0, "LiquidDark", "✦ Liquid Glass Escuro");
+            AddThemeOption(g2, 2, "LiquidLight", "✦ Liquid Glass Claro");
+            parent.Children.Add(g2);
 
             RefreshThemeButtons();
-            parent.Children.Add(g);
+        }
+
+        private void AddThemeOption(Grid grid, int col, string themeKey, string label)
+        {
+            Border pill = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(8, 8, 8, 8),
+                BorderThickness = new Thickness(1.2),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
+                {
+                    Text = label,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                }
+            };
+            pill.MouseLeftButtonUp += delegate
+            {
+                _config.Theme = themeKey;
+                _config.Save();
+                _dock.ApplyConfig();
+                RefreshThemeButtons();
+            };
+            _themeButtons[themeKey] = pill;
+            Grid.SetColumn(pill, col);
+            grid.Children.Add(pill);
         }
 
         private void RefreshThemeButtons()

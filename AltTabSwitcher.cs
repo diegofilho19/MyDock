@@ -297,15 +297,14 @@ namespace MyDock
                 return;
             }
 
-            bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            bool isLight = ThemePalette.IsLightTheme(_config.Theme);
             bool isMid = string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase);
+            bool isLiquid = ThemePalette.IsLiquidTheme(_config.Theme);
 
             Brush bg = isLight
-                ? new SolidColorBrush(Color.FromRgb(242, 244, 248))
-                : (isMid ? new SolidColorBrush(Color.FromRgb(14, 18, 32)) : new SolidColorBrush(Color.FromRgb(24, 26, 32)));
-            Brush bd = isLight
-                ? new SolidColorBrush(Color.FromArgb(65, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255));
+                ? new SolidColorBrush(Color.FromRgb(236, 242, 252))
+                : (isMid || isLiquid ? new SolidColorBrush(Color.FromRgb(18, 23, 36)) : new SolidColorBrush(Color.FromRgb(24, 26, 32)));
+            Brush bd = ThemePalette.Get(_config.Theme).PopupBorder;
 
             Background = bg;
             _shellBorder.Background = bg;
@@ -409,6 +408,7 @@ namespace MyDock
         private readonly DockConfig _config;
         private readonly Grid _shellWrap;
         private readonly Border _shadowBg;
+        private readonly Grid _liquidGlassLayer;
         private readonly Border _contentBorder;
         private readonly WrapPanel _iconsPanel;
         private readonly TextBlock _appNameText;
@@ -469,6 +469,7 @@ namespace MyDock
                 CornerRadius = new CornerRadius(22),
                 Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 30, ShadowDepth = 8, Opacity = 0.58 }
             };
+            _liquidGlassLayer = new Grid { IsHitTestVisible = false };
             _contentBorder = new Border
             {
                 Background = Brushes.Transparent,
@@ -479,6 +480,7 @@ namespace MyDock
             };
 
             _shellWrap.Children.Add(_shadowBg);
+            _shellWrap.Children.Add(_liquidGlassLayer);
             _shellWrap.Children.Add(_contentBorder);
             Content = _shellWrap;
 
@@ -513,28 +515,18 @@ namespace MyDock
 
         private void ApplyThemeBrushes()
         {
-            bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            bool isMid = string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase);
+            ThemePalette pal = ThemePalette.Get(_config.Theme);
+            _shadowBg.Background = pal.PopupBg;
+            _contentBorder.BorderBrush = pal.PopupBorder;
+            _contentBorder.BorderThickness = pal.IsLiquid ? new Thickness(1.5) : new Thickness(1.2);
 
-            _shadowBg.Background = isLight
-                ? new SolidColorBrush(Color.FromArgb(238, 244, 246, 250))
-                : (isMid
-                    ? new SolidColorBrush(Color.FromArgb(238, 12, 16, 30))
-                    : new SolidColorBrush(Color.FromArgb(238, 22, 24, 30)));
+            _tileSelectedBg = pal.IsLight
+                ? new SolidColorBrush(Color.FromArgb(55, 56, 130, 246))
+                : new SolidColorBrush(Color.FromArgb(68, 255, 255, 255));
 
-            _contentBorder.BorderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(65, 0, 0, 0))
-                : (isMid
-                    ? new SolidColorBrush(Color.FromArgb(85, 110, 160, 255))
-                    : new SolidColorBrush(Color.FromArgb(70, 255, 255, 255)));
-
-            _tileSelectedBg = isLight
-                ? new SolidColorBrush(Color.FromArgb(45, 56, 130, 246))
-                : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
-
-            _tileSelectedBorder = new SolidColorBrush(Color.FromRgb(56, 130, 246));
-            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
-            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(170, 178, 192));
+            _tileSelectedBorder = pal.Accent;
+            _fgBrush = pal.Fg;
+            _subBrush = pal.SubFg;
 
             _appNameText.Foreground = _fgBrush;
         }
@@ -579,6 +571,19 @@ namespace MyDock
             if (Top + ActualHeight > (scr.Bounds.Bottom / dpiY) - 24.0)
             {
                 Top = (scr.Bounds.Bottom / dpiY) - ActualHeight - 24.0;
+            }
+
+            _liquidGlassLayer.Children.Clear();
+            if (ThemePalette.IsLiquidTheme(_config.Theme))
+            {
+                bool isLight = ThemePalette.IsLightTheme(_config.Theme);
+                int pxL = (int)Math.Round((Left + 18) * dpiX);
+                int pxT = (int)Math.Round((Top + 18) * dpiY);
+                int pxW = Math.Max(32, (int)Math.Round((ActualWidth - 36) * dpiX));
+                int pxH = Math.Max(32, (int)Math.Round((ActualHeight - 36) * dpiY));
+                ImageSource refracted = LiquidGlassEngine.CaptureRefractedBackdrop(pxL, pxT, pxW, pxH, isLight);
+                _shadowBg.Background = new SolidColorBrush(Color.FromArgb(45, 0, 0, 0));
+                _liquidGlassLayer.Children.Add(LiquidGlassEngine.CreateLiquidGlassSurface(refracted, isLight, 22.0, isLight ? 0.52 : 0.58));
             }
 
             UpdateLivePreview();

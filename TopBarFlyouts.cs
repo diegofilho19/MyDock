@@ -99,6 +99,35 @@ namespace MyDock
             return Math.Max(minL, Math.Min(maxL, desiredLeft));
         }
 
+        public static void AttachLiquidBackdrop(Grid wrap, Window owner, DockConfig config, double cornerRadius, double targetLeftDip, double targetTopDip, double widthDip, double heightDip)
+        {
+            if (wrap == null || !ThemePalette.IsLiquidTheme(config.Theme)) return;
+            try
+            {
+                double dpiX = 1.0, dpiY = 1.0;
+                PresentationSource src = PresentationSource.FromVisual(owner);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    dpiX = src.CompositionTarget.TransformToDevice.M11;
+                    dpiY = src.CompositionTarget.TransformToDevice.M22;
+                }
+
+                int pxL = (int)Math.Round(targetLeftDip * dpiX);
+                int pxT = (int)Math.Round(targetTopDip * dpiY);
+                int pxW = Math.Max(16, (int)Math.Round(widthDip * dpiX));
+                int pxH = Math.Max(16, (int)Math.Round(heightDip * dpiY));
+
+                bool isLight = ThemePalette.IsLightTheme(config.Theme);
+                ImageSource refracted = LiquidGlassEngine.CaptureRefractedBackdrop(pxL, pxT, pxW, pxH, isLight);
+                Grid glass = LiquidGlassEngine.CreateLiquidGlassSurface(refracted, isLight, cornerRadius, isLight ? 0.56 : 0.62);
+
+                // Insert right above the shadow layer (index 1) and below the crisp content layer
+                int insertIdx = Math.Min(1, wrap.Children.Count);
+                wrap.Children.Insert(insertIdx, glass);
+            }
+            catch { }
+        }
+
         public static void AnimatePopupEntrance(FrameworkElement shell)
         {
             if (shell == null) return;
@@ -324,16 +353,12 @@ namespace MyDock
             Width = 300;
             SizeToContent = SizeToContent.Height;
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(242, 246, 248, 252))
-                : new SolidColorBrush(Color.FromArgb(240, 26, 28, 34));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(60, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
-            Brush fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(24, 24, 30)) : Brushes.White;
-            Brush subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+            ThemePalette pal = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
+            Brush bgBrush = pal.PopupBg;
+            Brush borderBrush = pal.PopupBorder;
+            Brush fgBrush = pal.Fg;
+            Brush subBrush = pal.SubFg;
 
             Border card = new Border
             {
@@ -503,6 +528,8 @@ namespace MyDock
 
         private readonly Border _audioDrawer;
         private readonly StackPanel _audioListPanel;
+        private readonly Border _mixerDrawer;
+        private readonly StackPanel _mixerListPanel;
         private readonly Border _powerDrawer;
         private readonly TextBlock _audioDeviceLabel;
         private readonly Slider _volSlider;
@@ -539,23 +566,15 @@ namespace MyDock
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
-                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
-            _cardBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
-            _hoverBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(30, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(38, 255, 255, 255));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
-            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
-            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
-            _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
+            ThemePalette pal = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
+            Brush bgBrush = pal.PopupBg;
+            _cardBrush = pal.CardBg;
+            _hoverBrush = pal.HoverBg;
+            Brush borderBrush = pal.PopupBorder;
+            _fgBrush = pal.Fg;
+            _subBrush = pal.SubFg;
+            _accentBrush = pal.Accent;
 
             // Keep DropShadowEffect on a sibling layer so WPF never rasterizes/blurs child text
             Grid shellWrap = new Grid { Margin = new Thickness(8) };
@@ -721,6 +740,20 @@ namespace MyDock
             volTitleCol.Children.Add(_audioDeviceLabel);
             volTitleCol.MouseLeftButtonUp += delegate { ToggleDrawer(_audioDrawer, LoadAudioDevices); };
 
+            StackPanel volRightHdr = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            Button mixerBtn = new Button
+            {
+                Content = "Mixer ▾",
+                FontSize = 11,
+                Foreground = _accentBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Margin = new Thickness(0, 0, 10, 0),
+                Cursor = Cursors.Hand,
+                ToolTip = "Controlar volume de cada aplicativo"
+            };
+            mixerBtn.Click += delegate { ToggleDrawer(_mixerDrawer, LoadAppMixer); };
+
             _volPctText = new TextBlock
             {
                 Text = curMute ? "Mudo" : (Math.Round(curVol * 100) + "%"),
@@ -729,8 +762,10 @@ namespace MyDock
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right
             };
-            DockPanel.SetDock(_volPctText, Dock.Right);
-            volHeader.Children.Add(_volPctText);
+            volRightHdr.Children.Add(mixerBtn);
+            volRightHdr.Children.Add(_volPctText);
+            DockPanel.SetDock(volRightHdr, Dock.Right);
+            volHeader.Children.Add(volRightHdr);
             volHeader.Children.Add(volTitleCol);
             volStack.Children.Add(volHeader);
 
@@ -787,8 +822,30 @@ namespace MyDock
             };
             volStack.Children.Add(_audioDrawer);
 
+            // Expandable per-app volume mixer inside the Sound card
+            _mixerListPanel = new StackPanel();
+            ScrollViewer mixerScroll = new ScrollViewer
+            {
+                MaxHeight = 190,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                Content = _mixerListPanel
+            };
+            _mixerDrawer = new Border
+            {
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 10, 0, 0),
+                Padding = new Thickness(0, 8, 0, 0),
+                BorderThickness = new Thickness(0, 1, 0, 0),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(35, 180, 190, 210)),
+                Child = mixerScroll
+            };
+            volStack.Children.Add(_mixerDrawer);
+
             volCard.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
             {
+                if (_mixerDrawer != null && _mixerDrawer.Visibility == Visibility.Visible && _mixerDrawer.IsMouseOver)
+                    return;
                 e.Handled = true;
                 double delta = e.Delta > 0 ? 4.0 : -4.0;
                 double nextVal = Math.Max(0.0, Math.Min(100.0, _volSlider.Value + delta));
@@ -1043,6 +1100,16 @@ namespace MyDock
             {
                 Left = VectorIcons.ClampPopupLeft(_config, this, rightX - ActualWidth);
                 Top = topY + 4;
+                if (ThemePalette.IsLiquidTheme(_config.Theme))
+                {
+                    double cardW = Math.Max(200, ActualWidth - 16);
+                    double topCardH = Math.Max(120, shellWrap.ActualHeight);
+                    double botCardH = Math.Max(80, notifWrap.ActualHeight);
+                    shellShadow.Background = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0));
+                    notifShadow.Background = new SolidColorBrush(Color.FromArgb(40, 0, 0, 0));
+                    VectorIcons.AttachLiquidBackdrop(shellWrap, this, _config, 16, Left + 8, Top + 8, cardW, topCardH);
+                    VectorIcons.AttachLiquidBackdrop(notifWrap, this, _config, 16, Left + 8, Top + 8 + topCardH + 8, cardW, botCardH);
+                }
                 Activate();
                 VectorIcons.AnimatePopupEntrance(outerStack);
                 LoadInitialHeaderInfo();
@@ -1065,6 +1132,7 @@ namespace MyDock
             if (_wifiDrawer != drawer) VectorIcons.AnimateDrawerClose(_wifiDrawer);
             if (_btDrawer != drawer) VectorIcons.AnimateDrawerClose(_btDrawer);
             if (_audioDrawer != drawer) VectorIcons.AnimateDrawerClose(_audioDrawer);
+            if (_mixerDrawer != drawer) VectorIcons.AnimateDrawerClose(_mixerDrawer);
             if (_powerDrawer != drawer) VectorIcons.AnimateDrawerClose(_powerDrawer);
 
             if (willOpen)
@@ -1431,6 +1499,142 @@ namespace MyDock
                     UpdateRadioTileVisuals(ssid);
                 }));
             });
+        }
+
+        private void LoadAppMixer()
+        {
+            _mixerListPanel.Children.Clear();
+            List<AppAudioSessionInfo> sessions = AudioDeviceService.ListAppSessions();
+            if (sessions.Count == 0)
+            {
+                _mixerListPanel.Children.Add(new TextBlock
+                {
+                    Text = "Nenhum aplicativo com áudio ativo.",
+                    FontSize = 11.5,
+                    Foreground = _subBrush,
+                    Margin = new Thickness(2, 4, 2, 4)
+                });
+                return;
+            }
+
+            foreach (AppAudioSessionInfo sess in sessions)
+            {
+                AppAudioSessionInfo captured = sess;
+                bool mutedState = captured.IsMuted;
+
+                Border appCard = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(6, 6, 6, 6),
+                    Margin = new Thickness(0, 2, 0, 4),
+                    Background = new SolidColorBrush(Color.FromArgb(22, 255, 255, 255))
+                };
+
+                StackPanel sp = new StackPanel();
+                DockPanel hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+
+                TextBlock pctLbl = new TextBlock
+                {
+                    Text = mutedState ? "Mudo" : (Math.Round(captured.Volume * 100) + "%"),
+                    FontSize = 11,
+                    Foreground = _subBrush,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                DockPanel.SetDock(pctLbl, Dock.Right);
+                hdr.Children.Add(pctLbl);
+
+                StackPanel leftInfo = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                if (!captured.IsSystemSounds && !string.IsNullOrEmpty(captured.ExecutablePath))
+                {
+                    ImageSource ico = IconExtractor.GetIconForPath(captured.ExecutablePath, IntPtr.Zero);
+                    if (ico != null)
+                    {
+                        Image img = new Image
+                        {
+                            Source = ico,
+                            Width = 16,
+                            Height = 16,
+                            Margin = new Thickness(0, 0, 6, 0),
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+                        leftInfo.Children.Add(img);
+                    }
+                }
+                else
+                {
+                    Border sysIcon = new Border
+                    {
+                        Margin = new Thickness(0, 0, 6, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = VectorIcons.CreateVolumeIcon(_subBrush, false)
+                    };
+                    leftInfo.Children.Add(sysIcon);
+                }
+
+                leftInfo.Children.Add(new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 11.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = _fgBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    MaxWidth = 180
+                });
+                hdr.Children.Add(leftInfo);
+                sp.Children.Add(hdr);
+
+                DockPanel row = new DockPanel();
+                Button appMuteBtn = new Button
+                {
+                    Content = VectorIcons.CreateVolumeIcon(_fgBrush, mutedState),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Cursor = Cursors.Hand,
+                    Padding = new Thickness(3),
+                    Margin = new Thickness(0, 0, 6, 0),
+                    ToolTip = "Silenciar " + captured.Name
+                };
+                Slider appSlider = new Slider
+                {
+                    Minimum = 0,
+                    Maximum = 100,
+                    Value = Math.Round(captured.Volume * 100),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+
+                appMuteBtn.Click += delegate
+                {
+                    mutedState = !mutedState;
+                    AudioDeviceService.SetAppVolume(captured, (float)(appSlider.Value / 100.0), mutedState);
+                    appMuteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, mutedState);
+                    pctLbl.Text = mutedState ? "Mudo" : (Math.Round(appSlider.Value) + "%");
+                };
+
+                appSlider.ValueChanged += delegate(object s, RoutedPropertyChangedEventArgs<double> e)
+                {
+                    mutedState = false;
+                    AudioDeviceService.SetAppVolume(captured, (float)(e.NewValue / 100.0), false);
+                    appMuteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, false);
+                    pctLbl.Text = Math.Round(e.NewValue) + "%";
+                };
+
+                appCard.PreviewMouseWheel += delegate(object s, MouseWheelEventArgs e)
+                {
+                    e.Handled = true;
+                    double delta = e.Delta > 0 ? 4.0 : -4.0;
+                    appSlider.Value = Math.Max(0.0, Math.Min(100.0, appSlider.Value + delta));
+                };
+
+                DockPanel.SetDock(appMuteBtn, Dock.Left);
+                row.Children.Add(appMuteBtn);
+                row.Children.Add(appSlider);
+                sp.Children.Add(row);
+
+                appCard.Child = sp;
+                _mixerListPanel.Children.Add(appCard);
+            }
         }
 
         private void LoadAudioDevices()
@@ -2047,22 +2251,14 @@ namespace MyDock
             Width = 340;
             SizeToContent = SizeToContent.Height;
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
-                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
-            _cardBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
-            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
-            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
-            _barBgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(35, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(45, 255, 255, 255));
+            ThemePalette pal = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
+            Brush bgBrush = pal.PopupBg;
+            _cardBrush = pal.CardBg;
+            Brush borderBrush = pal.PopupBorder;
+            _fgBrush = pal.Fg;
+            _subBrush = pal.SubFg;
+            _barBgBrush = pal.BarBg;
 
             Border shell = new Border
             {
@@ -2731,19 +2927,13 @@ namespace MyDock
             Width = 252; // 5 crisp icons per row (5 * 42 + padding)
             SizeToContent = SizeToContent.Height;
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(244, 245, 247, 252))
-                : new SolidColorBrush(Color.FromArgb(242, 24, 26, 32));
-            _hoverBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(28, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(42, 255, 255, 255));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(55, 255, 255, 255));
-            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
-            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+            ThemePalette pal = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
+            Brush bgBrush = pal.PopupBg;
+            _hoverBrush = pal.HoverBg;
+            Brush borderBrush = pal.PopupBorder;
+            _fgBrush = pal.Fg;
+            _subBrush = pal.SubFg;
 
             _grid = new WrapPanel
             {
@@ -2928,23 +3118,15 @@ namespace MyDock
             Width = 264;
             SizeToContent = SizeToContent.Height;
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
+            ThemePalette pal = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
 
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
-                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
-            Brush hoverBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(28, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
+            Brush bgBrush = pal.PopupBg;
+            Brush hoverBrush = pal.HoverBg;
             Brush dangerHoverBrush = new SolidColorBrush(Color.FromArgb(55, 239, 68, 68));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
-            Brush divBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(30, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(35, 255, 255, 255));
-            Brush fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
+            Brush borderBrush = pal.PopupBorder;
+            Brush divBrush = pal.Divider;
+            Brush fgBrush = pal.Fg;
             Brush dangerFg = new SolidColorBrush(Color.FromRgb(248, 113, 113));
 
             StackPanel root = new StackPanel();

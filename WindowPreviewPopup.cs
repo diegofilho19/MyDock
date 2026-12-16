@@ -79,21 +79,20 @@ namespace MyDock
             _slots.Clear();
             _cardsPanel.Children.Clear();
 
-            bool isLight = string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
+            bool isLight = ThemePalette.IsLightTheme(_config.Theme);
             bool isMid = string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase);
+            bool isLiquid = ThemePalette.IsLiquidTheme(_config.Theme);
 
             Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromRgb(242, 244, 248))
-                : (isMid ? new SolidColorBrush(Color.FromRgb(14, 18, 32)) : new SolidColorBrush(Color.FromRgb(24, 26, 32)));
+                ? new SolidColorBrush(Color.FromRgb(236, 242, 252))
+                : (isMid || isLiquid ? new SolidColorBrush(Color.FromRgb(18, 23, 36)) : new SolidColorBrush(Color.FromRgb(24, 26, 32)));
             Brush cardBrush = isLight
                 ? new SolidColorBrush(Color.FromRgb(255, 255, 255))
-                : new SolidColorBrush(Color.FromRgb(36, 39, 48));
+                : new SolidColorBrush(Color.FromRgb(36, 40, 52));
             Brush hoverBrush = isLight
-                ? new SolidColorBrush(Color.FromRgb(228, 234, 244))
-                : new SolidColorBrush(Color.FromRgb(48, 52, 66));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(60, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
+                ? new SolidColorBrush(Color.FromRgb(224, 234, 248))
+                : new SolidColorBrush(Color.FromRgb(50, 56, 74));
+            Brush borderBrush = ThemePalette.Get(_config.Theme).PopupBorder;
             Brush fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
             Brush subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(170, 176, 190));
 

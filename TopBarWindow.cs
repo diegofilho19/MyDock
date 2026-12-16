@@ -497,6 +497,7 @@ namespace MyDock
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             Win32Interop.HideFromAltTab(_hwnd);
+            ApplyTheme();
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -536,24 +537,56 @@ namespace MyDock
             byte rawAlpha = (byte)Math.Max(0, Math.Min(255, (int)Math.Round(op * 255.0)));
             // Keep alpha >= 1 so right-click hit-testing works across the full TopBar even at 0% opacity
             byte alpha = rawAlpha == 0 ? (byte)1 : rawAlpha;
+            bool isLiquid = ThemePalette.IsLiquidTheme(_config.Theme);
+            bool isLight = ThemePalette.IsLightTheme(_config.Theme);
 
-            if (string.Equals(_config.Theme, "Light", StringComparison.OrdinalIgnoreCase))
+            if (isLiquid && rawAlpha > 0)
             {
-                _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 244, 246, 250));
+                // Enable real Windows 11 Acrylic BlurBehind + subtle Liquid Glass specular tint
+                byte blurAlpha = (byte)Math.Max(30, Math.Min(230, (int)Math.Round(rawAlpha * (isLight ? 0.65 : 0.80))));
+                uint abgr = isLight
+                    ? (((uint)blurAlpha << 24) | 0x00F8F2ECu)
+                    : (((uint)blurAlpha << 24) | 0x000A0806u);
+                Win32Interop.SetAcrylicBlur(_hwnd, true, abgr);
+
+                LinearGradientBrush sheen = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(0, 1) };
+                if (isLight)
+                {
+                    sheen.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(rawAlpha * 0.42), 255, 255, 255), 0.0));
+                    sheen.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(rawAlpha * 0.16), 220, 232, 250), 1.0));
+                    _currentFg = new SolidColorBrush(Color.FromRgb(18, 22, 32));
+                }
+                else
+                {
+                    sheen.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(rawAlpha * 0.18), 10, 12, 16), 0.0));
+                    sheen.GradientStops.Add(new GradientStop(Color.FromArgb((byte)(rawAlpha * 0.30), 4, 5, 8), 1.0));
+                    _currentFg = Brushes.White;
+                }
+                _barBorder.Background = sheen;
                 _barBorder.BorderBrush = Brushes.Transparent;
-                _currentFg = new SolidColorBrush(Color.FromRgb(25, 25, 30));
-            }
-            else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
-            {
-                _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 10, 14, 26));
-                _barBorder.BorderBrush = Brushes.Transparent;
-                _currentFg = Brushes.White;
             }
             else
             {
-                _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 18, 19, 23));
-                _barBorder.BorderBrush = Brushes.Transparent;
-                _currentFg = Brushes.White;
+                Win32Interop.SetAcrylicBlur(_hwnd, false, 0);
+
+                if (isLight)
+                {
+                    _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 244, 246, 250));
+                    _barBorder.BorderBrush = Brushes.Transparent;
+                    _currentFg = new SolidColorBrush(Color.FromRgb(25, 25, 30));
+                }
+                else if (string.Equals(_config.Theme, "Midnight", StringComparison.OrdinalIgnoreCase))
+                {
+                    _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 10, 14, 26));
+                    _barBorder.BorderBrush = Brushes.Transparent;
+                    _currentFg = Brushes.White;
+                }
+                else
+                {
+                    _barBorder.Background = new SolidColorBrush(Color.FromArgb(alpha, 18, 19, 23));
+                    _barBorder.BorderBrush = Brushes.Transparent;
+                    _currentFg = Brushes.White;
+                }
             }
 
             Foreground = _currentFg;
