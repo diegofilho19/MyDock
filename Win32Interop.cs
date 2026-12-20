@@ -20,6 +20,12 @@ namespace MyDock
         public const int SW_MINIMIZE = 6;
         public const int SW_RESTORE = 9;
         public const uint WM_CLOSE = 0x0010;
+        public const uint WM_HOTKEY = 0x0312;
+        public const uint MOD_ALT = 0x0001;
+        public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint MOD_WIN = 0x0008;
+        public const int VK_SPACE = 0x20;
         public const uint WM_GETICON = 0x007F;
         public const int ICON_SMALL = 0;
         public const int ICON_BIG = 1;
@@ -290,7 +296,13 @@ namespace MyDock
         public const int ABM_REMOVE = 0x00000001;
         public const int ABM_QUERYPOS = 0x00000002;
         public const int ABM_SETPOS = 0x00000003;
+        public const int ABM_GETSTATE = 0x00000004;
+        public const int ABM_SETSTATE = 0x0000000A;
+        public const int ABS_AUTOHIDE = 0x0000001;
         public const int ABE_TOP = 1;
+
+        private static bool _hasSavedTaskbarState = false;
+        private static int _savedTaskbarState = 0;
 
         [StructLayout(LayoutKind.Sequential)]
         public struct APPBARDATA
@@ -309,10 +321,24 @@ namespace MyDock
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         public static extern uint RegisterWindowMessage(string lpString);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+        [DllImport("user32.dll")]
+        public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
         public static void SendWinKey()
         {
             keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
             keybd_event(VK_LWIN, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+        }
+
+        public static void SendDummyKeyTap()
+        {
+            // Unassigned VK 0xE8 suppresses Windows Start Menu when intercepting solo Win tap
+            const byte VK_UNASSIGNED = 0xE8;
+            keybd_event(VK_UNASSIGNED, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_UNASSIGNED, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
         }
 
         public static void SendWinCombo(byte vk)
@@ -365,9 +391,13 @@ namespace MyDock
         public static void EnsureTaskbarHidden()
         {
             IntPtr primary = FindWindow("Shell_TrayWnd", null);
-            if (primary != IntPtr.Zero && IsWindowVisible(primary))
+            if (primary != IntPtr.Zero)
             {
-                ShowWindow(primary, SW_HIDE);
+                SetTaskbarAutoHide(primary, true);
+                if (IsWindowVisible(primary))
+                {
+                    ShowWindow(primary, SW_HIDE);
+                }
             }
 
             IntPtr secondary = IntPtr.Zero;
@@ -378,6 +408,43 @@ namespace MyDock
                     ShowWindow(secondary, SW_HIDE);
                 }
             }
+        }
+
+        private static void SetTaskbarAutoHide(IntPtr taskbarHwnd, bool autoHide)
+        {
+            if (taskbarHwnd == IntPtr.Zero) return;
+            try
+            {
+                APPBARDATA abd = new APPBARDATA();
+                abd.cbSize = Marshal.SizeOf(abd);
+                abd.hWnd = taskbarHwnd;
+
+                int currentState = (int)SHAppBarMessage(ABM_GETSTATE, ref abd);
+                if (autoHide)
+                {
+                    if (!_hasSavedTaskbarState)
+                    {
+                        _savedTaskbarState = currentState;
+                        _hasSavedTaskbarState = true;
+                    }
+                    int targetState = currentState | ABS_AUTOHIDE;
+                    if (targetState != currentState)
+                    {
+                        abd.lParam = targetState;
+                        SHAppBarMessage(ABM_SETSTATE, ref abd);
+                    }
+                }
+                else if (_hasSavedTaskbarState)
+                {
+                    if (currentState != _savedTaskbarState)
+                    {
+                        abd.lParam = _savedTaskbarState;
+                        SHAppBarMessage(ABM_SETSTATE, ref abd);
+                    }
+                    _hasSavedTaskbarState = false;
+                }
+            }
+            catch { }
         }
 
         public static System.Windows.Forms.Screen GetTargetScreen(string deviceName)
@@ -414,6 +481,56 @@ namespace MyDock
                    r.Top <= bounds.Top + 2 &&
                    r.Right >= bounds.Right - 2 &&
                    r.Bottom >= bounds.Bottom - 2;
+        }
+
+        public static bool IsAnyWindowOverlappingRect(IntPtr ignoreHwnd1, IntPtr ignoreHwnd2, System.Drawing.Rectangle dockRectPhys)
+        {
+            if (dockRectPhys.Width <= 0 || dockRectPhys.Height <= 0) return false;
+            uint ownPid = (uint)Process.GetCurrentProcess().Id;
+            bool overlaps = false;
+
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                if (hWnd == ignoreHwnd1 || hWnd == ignoreHwnd2) return true;
+                if (!IsWindowVisible(hWnd)) return true;
+                if (IsIconic(hWnd)) return true;
+                if (IsWindowCloaked(hWnd)) return true;
+
+                int exStyle = GetWindowLong(hWnd, GWL_EXSTYLE);
+                if ((exStyle & WS_EX_TOOLWINDOW) != 0) return true;
+
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == ownPid) return true;
+
+                int len = GetWindowTextLength(hWnd);
+                if (len == 0) return true;
+
+                StringBuilder cls = new StringBuilder(128);
+                GetClassName(hWnd, cls, cls.Capacity);
+                string c = cls.ToString();
+                if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd")
+                    return true;
+
+                RECT r;
+                if (!GetWindowRect(hWnd, out r)) return true;
+                if (r.Right <= r.Left || r.Bottom <= r.Top) return true;
+
+                bool intersects =
+                    r.Left < dockRectPhys.Right &&
+                    r.Right > dockRectPhys.Left &&
+                    r.Top < dockRectPhys.Bottom &&
+                    r.Bottom > dockRectPhys.Top;
+
+                if (intersects)
+                {
+                    overlaps = true;
+                    return false; // stop enumerating
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return overlaps;
         }
 
         public static string GetProcessPath(uint processId)
@@ -459,6 +576,9 @@ namespace MyDock
             IntPtr primary = FindWindow("Shell_TrayWnd", null);
             if (primary != IntPtr.Zero)
             {
+                // Release the bottom WorkArea strip when hiding the taskbar,
+                // and restore the user's original state when showing it again.
+                SetTaskbarAutoHide(primary, !visible);
                 ShowWindow(primary, cmd);
             }
 

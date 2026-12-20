@@ -14,6 +14,7 @@ echo Compilando MyDock.exe...
   /r:"%NET%\System.Drawing.dll" ^
   /r:"%NET%\System.Windows.Forms.dll" ^
   /r:"%NET%\System.Xml.dll" ^
+  /r:"%NET%\System.Data.dll" ^
   /r:"%NET%\System.Management.dll" ^
   /r:"%NET%\System.Runtime.dll" ^
   /r:"%NET%\System.Threading.Tasks.dll" ^
@@ -27,6 +28,7 @@ echo Compilando MyDock.exe...
   "%~dp0Program.cs" ^
   "%~dp0Win32Interop.cs" ^
   "%~dp0DockConfig.cs" ^
+  "%~dp0PinnedAppsService.cs" ^
   "%~dp0ThemePalette.cs" ^
   "%~dp0LiquidGlassEngine.cs" ^
   "%~dp0IconExtractor.cs" ^

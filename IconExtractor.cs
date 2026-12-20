@@ -71,8 +71,18 @@ namespace MyDock
 
             ImageSource result = null;
 
-            // Try high-res Shell ExtraLarge (48x48) or Jumbo (256x256) icon first
-            result = TryGetShellIcon(path, SHIL_EXTRALARGE);
+            // Try Jumbo (256x256) first; fall back to ExtraLarge (48x48) if missing or
+            // if Windows returned a small icon padded inside a 256x256 canvas.
+            result = TryGetShellIcon(path, SHIL_JUMBO);
+            if (result != null && IsIconSmallInJumboCanvas(result))
+            {
+                result = null;
+            }
+
+            if (result == null)
+            {
+                result = TryGetShellIcon(path, SHIL_EXTRALARGE);
+            }
 
             if (result == null && File.Exists(path))
             {
@@ -102,6 +112,53 @@ namespace MyDock
             }
 
             return result;
+        }
+
+        private static bool IsIconSmallInJumboCanvas(ImageSource src)
+        {
+            BitmapSource bmp = src as BitmapSource;
+            if (bmp == null) return false;
+            if (bmp.PixelWidth < 128 || bmp.PixelHeight < 128) return false;
+
+            try
+            {
+                // Convert to BGRA32 so alpha is always at byte offset +3
+                BitmapSource bgra = bmp;
+                if (bgra.Format != PixelFormats.Bgra32 && bgra.Format != PixelFormats.Pbgra32)
+                {
+                    FormatConvertedBitmap conv = new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
+                    bgra = conv;
+                }
+
+                int w = bgra.PixelWidth;
+                int h = bgra.PixelHeight;
+                int stride = w * 4;
+                byte[] pixels = new byte[stride * h];
+                bgra.CopyPixels(pixels, stride, 0);
+
+                // Legacy 32x32 / 48x48 icons sit strictly inside the top-left ~64x64 corner
+                // of the 256x256 Jumbo image list canvas. If nothing opaque exists past x>=72
+                // or y>=72, treat it as a padded small icon and fall back to ExtraLarge.
+                int scanFromX = 72;
+                int scanFromY = 72;
+                for (int y = 0; y < h; y += 2)
+                {
+                    int rowOff = y * stride;
+                    int startX = y < scanFromY ? scanFromX : 0;
+                    for (int x = startX; x < w; x += 2)
+                    {
+                        if (pixels[rowOff + (x * 4) + 3] > 20)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static ImageSource TryGetShellIcon(string path, int shilSize)

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO;
 using System.Net.NetworkInformation;
 using System.Threading;
 using System.Windows;
@@ -2613,6 +2615,17 @@ namespace MyDock
 
     public class AppLauncherPopupWindow : Window
     {
+        private class LauncherItem
+        {
+            public string Name { get; set; }
+            public string IconPath { get; set; }
+            public string LaunchPath { get; set; }
+            public string PinPath { get; set; }
+            public string Arguments { get; set; }
+            public bool CanPin { get; set; }
+            public Action Action { get; set; }
+        }
+
         private bool _isClosing = false;
 
         public void SafeClose()
@@ -2630,10 +2643,16 @@ namespace MyDock
         private readonly Brush _cardBrush;
         private readonly Brush _fgBrush;
         private readonly Brush _subBrush;
+        private readonly Brush _accentBrush;
         private readonly TextBox _searchBox;
         private readonly WrapPanel _appsGrid;
-        private List<InstalledAppInfo> _allApps = new List<InstalledAppInfo>();
-        private InstalledAppInfo _firstMatch = null;
+        private readonly Button _moreButton;
+        private int _maxShown = 60;
+        private List<LauncherItem> _items = new List<LauncherItem>();
+        private readonly List<LauncherItem> _renderedItems = new List<LauncherItem>();
+        private readonly List<Border> _renderedTiles = new List<Border>();
+        private int _selectedIndex = -1;
+        private LauncherItem _firstMatch = null;
 
         public AppLauncherPopupWindow(DockConfig config, DockWindow dock, double leftX, double topY)
         {
@@ -2646,33 +2665,38 @@ namespace MyDock
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 440;
-            Height = 470;
+            Width = 464;
+            Height = 476;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
-            bool isLight = string.Equals(config.Theme, "Light", StringComparison.OrdinalIgnoreCase);
-            VectorIcons.ApplyModernScrollBar(this, isLight);
-            Brush bgBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(246, 245, 247, 252))
-                : new SolidColorBrush(Color.FromArgb(244, 22, 24, 30));
-            _cardBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(240, 255, 255, 255))
-                : new SolidColorBrush(Color.FromArgb(220, 36, 39, 48));
-            Brush borderBrush = isLight
-                ? new SolidColorBrush(Color.FromArgb(55, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(60, 255, 255, 255));
-            _fgBrush = isLight ? new SolidColorBrush(Color.FromRgb(22, 24, 30)) : Brushes.White;
-            _subBrush = isLight ? new SolidColorBrush(Color.FromRgb(95, 100, 115)) : new SolidColorBrush(Color.FromRgb(165, 172, 186));
+            ThemePalette palette = ThemePalette.Get(config.Theme);
+            VectorIcons.ApplyModernScrollBar(this, palette.IsLight);
+            Brush bgBrush = palette.PopupBg;
+            _cardBrush = palette.CardBg;
+            Brush borderBrush = palette.PopupBorder;
+            _fgBrush = palette.Fg;
+            _subBrush = palette.SubFg;
+            _accentBrush = palette.Accent;
 
-            Border shell = new Border
+            Grid shellWrap = new Grid { Margin = new Thickness(8) };
+            Border shellShadow = new Border
             {
                 Background = bgBrush,
+                CornerRadius = new CornerRadius(16),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+            };
+            Border shell = new Border
+            {
+                Background = Brushes.Transparent,
                 BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(16),
-                Padding = new Thickness(14),
-                Margin = new Thickness(8),
-                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
+                Padding = new Thickness(14)
             };
+            shellWrap.Children.Add(shellShadow);
+            shellWrap.Children.Add(shell);
 
             DockPanel root = new DockPanel();
 
@@ -2699,12 +2723,40 @@ namespace MyDock
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            _searchBox.TextChanged += delegate { RenderFilteredApps(_searchBox.Text); };
-            _searchBox.KeyDown += delegate(object s, KeyEventArgs e)
+            _searchBox.TextChanged += delegate
             {
-                if (e.Key == Key.Enter && _firstMatch != null)
+                _maxShown = 60;
+                _selectedIndex = -1;
+                RenderFilteredApps(_searchBox.Text);
+            };
+            _searchBox.PreviewKeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Tab)
                 {
-                    LaunchApp(_firstMatch);
+                    e.Handled = true;
+                    bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                    MoveLauncherSelection(shift ? -1 : 1);
+                }
+                else if (e.Key == Key.Down)
+                {
+                    e.Handled = true;
+                    MoveLauncherSelection(4);
+                }
+                else if (e.Key == Key.Up)
+                {
+                    e.Handled = true;
+                    MoveLauncherSelection(-4);
+                }
+                else if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    LauncherItem target = (_selectedIndex >= 0 && _selectedIndex < _renderedItems.Count)
+                        ? _renderedItems[_selectedIndex]
+                        : _firstMatch;
+                    if (target != null)
+                    {
+                        LaunchApp(target);
+                    }
                 }
             };
 
@@ -2740,23 +2792,60 @@ namespace MyDock
             DockPanel.SetDock(winStartBtn, Dock.Bottom);
             root.Children.Add(winStartBtn);
 
-            // Center: Scrollable apps grid
-            _appsGrid = new WrapPanel { Orientation = Orientation.Horizontal };
+            // Pagination: keep the first render snappy, load more on demand
+            _moreButton = new Button
+            {
+                Content = "Mostrar mais aplicativos...",
+                Height = 28,
+                Margin = new Thickness(0, 6, 0, 0),
+                Background = _cardBrush,
+                Foreground = _fgBrush,
+                BorderThickness = new Thickness(0),
+                FontSize = 11.5,
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            ControlTemplate moreTpl = new ControlTemplate(typeof(Button));
+            FrameworkElementFactory moreBd = new FrameworkElementFactory(typeof(Border));
+            moreBd.SetValue(Border.CornerRadiusProperty, new CornerRadius(9));
+            moreBd.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Button.BackgroundProperty));
+            FrameworkElementFactory moreCp = new FrameworkElementFactory(typeof(ContentPresenter));
+            moreCp.SetValue(ContentPresenter.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            moreCp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            moreBd.AppendChild(moreCp);
+            moreTpl.VisualTree = moreBd;
+            _moreButton.Template = moreTpl;
+            _moreButton.Click += delegate
+            {
+                _maxShown += 60;
+                RenderFilteredApps(_searchBox.Text);
+            };
+            DockPanel.SetDock(_moreButton, Dock.Bottom);
+            root.Children.Add(_moreButton);
+
+            // Center: Scrollable 4-column balanced apps grid
+            _appsGrid = new WrapPanel
+            {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Width = 400
+            };
             ScrollViewer scroll = new ScrollViewer
             {
                 VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
                 Content = _appsGrid
             };
             root.Children.Add(scroll);
 
             shell.Child = root;
-            Content = shell;
+            Content = shellWrap;
 
             Loaded += delegate
             {
-                Left = Math.Max(8, Math.Min(SystemParameters.PrimaryScreenWidth - ActualWidth - 8, leftX));
-                Top = topY + 4;
+                Left = VectorIcons.ClampPopupLeft(config, this, leftX);
+                Top = topY;
                 Activate();
                 _searchBox.Focus();
                 LoadAppsAsync();
@@ -2783,96 +2872,160 @@ namespace MyDock
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<InstalledAppInfo> apps = InstalledAppsService.GetInstalledApps(false);
+                List<LauncherItem> items = new List<LauncherItem>();
+                try
+                {
+                    foreach (InstalledAppInfo app in InstalledAppsService.GetInstalledApps(false))
+                    {
+                        items.Add(new LauncherItem
+                        {
+                            Name = app.Name,
+                            IconPath = app.ShortcutPath,
+                            LaunchPath = app.ShortcutPath,
+                            PinPath = app.TargetPath,
+                            Arguments = app.Arguments,
+                            CanPin = !string.IsNullOrEmpty(app.TargetPath)
+                        });
+                    }
+                    AddQuickActions(items);
+                    AddRecentFiles(items);
+                }
+                catch { }
+
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (!IsLoaded) return;
-                    _allApps = apps;
+                    _items = items;
+                    _maxShown = 60;
                     RenderFilteredApps(_searchBox.Text);
                 }));
             });
         }
 
+        private static bool HasItem(List<LauncherItem> items, string name)
+        {
+            foreach (LauncherItem item in items)
+            {
+                if (string.Equals(item.Name, name, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
+        }
+
+        private void AddQuickActions(List<LauncherItem> items)
+        {
+            string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+            if (!HasItem(items, "Configurações do Windows"))
+                items.Add(new LauncherItem { Name = "Configurações do Windows", IconPath = Path.Combine(sys, "control.exe"), LaunchPath = "ms-settings:" });
+            if (!HasItem(items, "Gerenciador de Tarefas"))
+                items.Add(new LauncherItem { Name = "Gerenciador de Tarefas", IconPath = Path.Combine(sys, "taskmgr.exe"), LaunchPath = "taskmgr.exe" });
+            if (!HasItem(items, "Explorador de Arquivos"))
+            {
+                string explorer = Path.Combine(win, "explorer.exe");
+                items.Add(new LauncherItem { Name = "Explorador de Arquivos", IconPath = explorer, LaunchPath = explorer, PinPath = explorer, CanPin = true });
+            }
+        }
+
+        private void AddRecentFiles(List<LauncherItem> items)
+        {
+            try
+            {
+                string recent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), @"Microsoft\Windows\Recent");
+                if (!Directory.Exists(recent)) return;
+
+                List<string> files = new List<string>(Directory.GetFiles(recent, "*.lnk"));
+                files.Sort(delegate(string a, string b)
+                {
+                    return File.GetLastWriteTime(b).CompareTo(File.GetLastWriteTime(a));
+                });
+
+                for (int i = 0; i < files.Count && i < 25; i++)
+                {
+                    string lnk = files[i];
+                    items.Add(new LauncherItem
+                    {
+                        Name = Path.GetFileNameWithoutExtension(lnk),
+                        IconPath = lnk,
+                        LaunchPath = lnk,
+                        PinPath = lnk,
+                        CanPin = true
+                    });
+                }
+            }
+            catch { }
+        }
+
+        private static string TryEvaluateMath(string q)
+        {
+            if (string.IsNullOrEmpty(q) || q.Length > 40) return null;
+            bool digit = false;
+            bool op = false;
+            foreach (char c in q)
+            {
+                if (char.IsDigit(c)) { digit = true; continue; }
+                if (c == '+' || c == '-' || c == '*' || c == '/') { op = true; continue; }
+                if (c == '(' || c == ')' || c == '.' || c == ' ') continue;
+                return null;
+            }
+            if (!digit || !op) return null;
+            try
+            {
+                object value = new DataTable().Compute(q, "");
+                if (value == null) return null;
+                return Convert.ToString(value, CultureInfo.InvariantCulture);
+            }
+            catch { return null; }
+        }
+
         private void RenderFilteredApps(string query)
         {
             _appsGrid.Children.Clear();
+            _renderedItems.Clear();
+            _renderedTiles.Clear();
             _firstMatch = null;
             string q = (query ?? "").Trim();
 
             int shown = 0;
-            foreach (InstalledAppInfo app in _allApps)
+            int matched = 0;
+
+            string math = TryEvaluateMath(q);
+            if (math != null)
             {
-                if (!string.IsNullOrEmpty(q) && app.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
+                string result = math;
+                LauncherItem calc = new LauncherItem
+                {
+                    Name = "= " + result,
+                    Action = delegate
+                    {
+                        try { Clipboard.SetText(result); } catch { }
+                        SafeClose();
+                    }
+                };
+                _firstMatch = calc;
+                RenderTile(calc, "Clique para copiar o resultado");
+                shown++;
+                matched++;
+            }
+
+            foreach (LauncherItem item in _items)
+            {
+                if (!string.IsNullOrEmpty(q) && item.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
 
-                if (_firstMatch == null) _firstMatch = app;
+                matched++;
+                if (_firstMatch == null) _firstMatch = item;
+                if (shown >= _maxShown) continue;
 
-                InstalledAppInfo captured = app;
-                Border tile = new Border
-                {
-                    Width = 92,
-                    Height = 82,
-                    CornerRadius = new CornerRadius(10),
-                    Margin = new Thickness(3),
-                    Padding = new Thickness(6, 8, 6, 6),
-                    Background = Brushes.Transparent,
-                    Cursor = Cursors.Hand,
-                    ToolTip = captured.Name + " (clique direito para fixar na Dock)"
-                };
-
-                tile.MouseEnter += delegate { tile.Background = _cardBrush; };
-                tile.MouseLeave += delegate { tile.Background = Brushes.Transparent; };
-
-                StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-                Image img = new Image
-                {
-                    Width = 34,
-                    Height = 34,
-                    Stretch = Stretch.Uniform,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    Source = IconExtractor.GetIconForPath(captured.ShortcutPath, IntPtr.Zero)
-                };
-                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-
-                TextBlock lbl = new TextBlock
-                {
-                    Text = captured.Name,
-                    FontSize = 11,
-                    Foreground = _fgBrush,
-                    TextAlignment = TextAlignment.Center,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.Wrap,
-                    MaxHeight = 30,
-                    Margin = new Thickness(0, 5, 0, 0)
-                };
-
-                sp.Children.Add(img);
-                sp.Children.Add(lbl);
-                tile.Child = sp;
-
-                tile.MouseLeftButtonUp += delegate { LaunchApp(captured); };
-
-                ContextMenu cm = new ContextMenu();
-                MenuItem openMi = new MenuItem { Header = "Abrir" };
-                openMi.Click += delegate { LaunchApp(captured); };
-                MenuItem pinMi = new MenuItem { Header = "Fixar na MyDock" };
-                pinMi.Click += delegate
-                {
-                    _config.PinnedApps.Add(new PinnedApp(captured.Name, captured.TargetPath, captured.Arguments));
-                    _config.Save();
-                    _dock.RefreshDockItems(true);
-                };
-                cm.Items.Add(openMi);
-                cm.Items.Add(pinMi);
-                tile.ContextMenu = cm;
-
-                _appsGrid.Children.Add(tile);
+                RenderTile(item, item.CanPin ? item.Name + " (clique direito para fixar na Dock)" : item.Name);
                 shown++;
-                if (shown >= 60) break; // keep UI super snappy
             }
+
+            _moreButton.Visibility = shown < matched ? Visibility.Visible : Visibility.Collapsed;
 
             if (shown == 0)
             {
+                _selectedIndex = -1;
                 _appsGrid.Children.Add(new TextBlock
                 {
                     Text = "Nenhum aplicativo encontrado.",
@@ -2881,14 +3034,157 @@ namespace MyDock
                     Margin = new Thickness(6)
                 });
             }
+            else
+            {
+                if (!string.IsNullOrEmpty(q))
+                {
+                    // Auto-highlight first match when searching so Tab/Enter feel instant
+                    _selectedIndex = 0;
+                }
+                else if (_selectedIndex >= _renderedItems.Count)
+                {
+                    _selectedIndex = 0;
+                }
+                UpdateLauncherSelectionVisual(false);
+            }
         }
 
-        private void LaunchApp(InstalledAppInfo app)
+        private void MoveLauncherSelection(int delta)
         {
-            Close();
+            if (_renderedItems.Count == 0) return;
+
+            if (_selectedIndex < 0)
+            {
+                _selectedIndex = delta >= 0 ? 0 : (_renderedItems.Count - 1);
+            }
+            else
+            {
+                int next = (_selectedIndex + delta) % _renderedItems.Count;
+                if (next < 0) next += _renderedItems.Count;
+                _selectedIndex = next;
+            }
+            UpdateLauncherSelectionVisual(true);
+        }
+
+        private void UpdateLauncherSelectionVisual(bool scrollIntoView)
+        {
+            for (int i = 0; i < _renderedTiles.Count; i++)
+            {
+                bool isSel = (i == _selectedIndex);
+                _renderedTiles[i].Background = isSel ? _cardBrush : Brushes.Transparent;
+                _renderedTiles[i].BorderBrush = isSel ? _accentBrush : Brushes.Transparent;
+            }
+
+            if (scrollIntoView && _selectedIndex >= 0 && _selectedIndex < _renderedTiles.Count)
+            {
+                try { _renderedTiles[_selectedIndex].BringIntoView(); } catch { }
+            }
+        }
+
+        private void RenderTile(LauncherItem item, string tooltip)
+        {
+            LauncherItem captured = item;
+            int tileIndex = _renderedItems.Count;
+            Border tile = new Border
+            {
+                Width = 96,
+                Height = 84,
+                CornerRadius = new CornerRadius(10),
+                BorderThickness = new Thickness(1.4),
+                BorderBrush = Brushes.Transparent,
+                Margin = new Thickness(2, 4, 2, 4),
+                Padding = new Thickness(6, 8, 6, 6),
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                ToolTip = tooltip
+            };
+
+            tile.MouseEnter += delegate
+            {
+                _selectedIndex = tileIndex;
+                UpdateLauncherSelectionVisual(false);
+            };
+            tile.MouseLeave += delegate
+            {
+                if (_selectedIndex == tileIndex)
+                {
+                    tile.Background = _cardBrush;
+                    tile.BorderBrush = _accentBrush;
+                }
+                else
+                {
+                    tile.Background = Brushes.Transparent;
+                    tile.BorderBrush = Brushes.Transparent;
+                }
+            };
+
+            StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+            Image img = new Image
+            {
+                Width = 34,
+                Height = 34,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Source = IconExtractor.GetIconForPath(captured.IconPath, IntPtr.Zero)
+            };
+            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+            TextBlock lbl = new TextBlock
+            {
+                Text = captured.Name,
+                FontSize = 11,
+                Foreground = _fgBrush,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                TextWrapping = TextWrapping.Wrap,
+                MaxHeight = 30,
+                Margin = new Thickness(0, 5, 0, 0)
+            };
+
+            sp.Children.Add(img);
+            sp.Children.Add(lbl);
+            tile.Child = sp;
+
+            tile.MouseLeftButtonUp += delegate { LaunchApp(captured); };
+
+            ContextMenu cm = new ContextMenu();
+            MenuItem openMi = new MenuItem { Header = "Abrir" };
+            openMi.Click += delegate { LaunchApp(captured); };
+            cm.Items.Add(openMi);
+
+            if (captured.CanPin && !string.IsNullOrEmpty(captured.PinPath))
+            {
+                MenuItem pinMi = new MenuItem { Header = "Fixar na MyDock" };
+                pinMi.Click += delegate
+                {
+                    if (PinnedAppsService.TryAdd(_config, captured.Name, captured.PinPath, captured.Arguments) != null)
+                    {
+                        _config.Save();
+                        _dock.RefreshDockItems(true);
+                    }
+                };
+                cm.Items.Add(pinMi);
+            }
+            tile.ContextMenu = cm;
+
+            _renderedItems.Add(captured);
+            _renderedTiles.Add(tile);
+            _appsGrid.Children.Add(tile);
+        }
+
+        private void LaunchApp(LauncherItem app)
+        {
+            if (app.Action != null)
+            {
+                try { app.Action(); } catch { }
+                return;
+            }
+            if (string.IsNullOrEmpty(app.LaunchPath)) return;
+
+            SafeClose();
             try
             {
-                Process.Start(new ProcessStartInfo(app.ShortcutPath) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(app.LaunchPath) { UseShellExecute = true });
             }
             catch { }
         }

@@ -35,6 +35,7 @@
 - **Bandeja de apps ocultos (`⌄`)** e **menu estilizado com botão direito em toda a barra**.
 - **Suporte a múltiplos monitores:** escolha nas Configurações em qual monitor exibir a Dock e a Barra Superior.
 - **Alt+Tab customizado estilo macOS:** pílula translúcida centralizada com ícones em destaque, nome do app, **miniatura ao vivo (DWM)** acima e atalho `Del` para fechar janelas.
+- **Launchpad / Spotlight:** `Ctrl+Alt+Espaço` (ou `Ctrl+Shift+Espaço` se a primeira combinação estiver ocupada) abre de qualquer lugar uma grade com busca de aplicativos instalados, arquivos recentes e ações rápidas (Configurações do Windows, Gerenciador de Tarefas e Explorador); expressões como `12*8` mostram o resultado — Enter ou clique copia para a área de transferência. Também abre pelo menu da Dock/Barra Superior; clique direito em um app para fixá-lo na Dock. A grade é paginada, usa o tema atual (incluindo Liquid Glass) e o atalho pode ser desativado nas Configurações.
 
 ---
 
@@ -61,7 +62,7 @@ build.bat
 O executável `MyDock.exe` será gerado na raiz da pasta.
 
 ## Configurações
-As preferências do usuário são salvas em `%AppData%\MyDock\config.xml`.
+As preferências do usuário são salvas em `%AppData%\MyDock\config.xml`. A janela de configurações acompanha o tema escolhido (claro, escuro ou Liquid Glass) e inclui uma seção **Apps fixados na Dock** para reordenar e remover ícones sem precisar do menu de contexto.
 
 ## Licença
 Distribuído sob a licença [MIT](LICENSE).

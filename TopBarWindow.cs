@@ -65,6 +65,10 @@ namespace MyDock
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
             Height = BarHeight;
             Width = SystemParameters.PrimaryScreenWidth;
             Left = 0;
@@ -454,6 +458,10 @@ namespace MyDock
             MenuItem startMenu = new MenuItem { Header = "Abrir Menu Iniciar" };
             startMenu.Click += delegate { Win32Interop.SendWinKey(); };
             menu.Items.Add(startMenu);
+
+            MenuItem launcher = new MenuItem { Header = "Launchpad (todos os aplicativos)" };
+            launcher.Click += delegate { CloseOtherPopups(); _dock.OpenLauncher(); };
+            menu.Items.Add(launcher);
 
             menu.Items.Add(new Separator());
 

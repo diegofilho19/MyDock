@@ -20,6 +20,7 @@ namespace MyDock
         private const int WM_KEYUP = 0x0101;
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
+        private const int LLKHF_INJECTED = 0x10;
         private const int LLKHF_ALTDOWN = 0x20;
 
         private const int VK_TAB = 0x09;
@@ -30,6 +31,8 @@ namespace MyDock
         private const int VK_LEFT = 0x25;
         private const int VK_RIGHT = 0x27;
         private const int VK_DELETE = 0x2E;
+        private const int VK_LWIN = 0x5B;
+        private const int VK_RWIN = 0x5C;
         private const int VK_LMENU = 0xA4;
         private const int VK_RMENU = 0xA5;
 
@@ -68,7 +71,10 @@ namespace MyDock
         private IntPtr _hookId = IntPtr.Zero;
         private AltTabWindow _window = null;
         private volatile bool _isOpen = false;
-        private bool _enabled = false;
+        private bool _altTabEnabled = false;
+        private bool _winKeyEnabled = false;
+        private bool _winKeyDown = false;
+        private bool _winComboUsed = false;
 
         public AltTabManager(DockConfig config, DockWindow dock)
         {
@@ -76,26 +82,37 @@ namespace MyDock
             _dock = dock;
             _dispatcher = dock.Dispatcher;
             _hookProc = HookCallback;
-            SetEnabled(config.CustomAltTab);
+            UpdateSettings(config.CustomAltTab, config.LauncherOnWinKey);
         }
 
         public void SetEnabled(bool enable)
         {
-            if (enable == _enabled) return;
-            _enabled = enable;
+            UpdateSettings(enable, _winKeyEnabled);
+        }
 
-            if (enable)
+        public void UpdateSettings(bool altTabEnabled, bool winKeyEnabled)
+        {
+            _altTabEnabled = altTabEnabled;
+            _winKeyEnabled = winKeyEnabled;
+
+            if (!_altTabEnabled && _window != null)
+            {
+                _window.CancelAndHide();
+                _isOpen = false;
+            }
+            if (!_winKeyEnabled)
+            {
+                _winKeyDown = false;
+                _winComboUsed = false;
+            }
+
+            if (_altTabEnabled || _winKeyEnabled)
             {
                 InstallHook();
             }
             else
             {
                 UninstallHook();
-                if (_window != null)
-                {
-                    _window.CancelAndHide();
-                    _isOpen = false;
-                }
             }
         }
 
@@ -129,54 +146,93 @@ namespace MyDock
 
         private IntPtr HookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
-            if (nCode >= 0 && _enabled)
+            if (nCode >= 0 && (_altTabEnabled || _winKeyEnabled))
             {
                 int msg = wParam.ToInt32();
                 KBDLLHOOKSTRUCT kb = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
                 int vk = (int)kb.vkCode;
+                bool injected = (kb.flags & LLKHF_INJECTED) != 0;
                 bool altDown = (kb.flags & LLKHF_ALTDOWN) != 0;
 
-                if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
+                // Solo Windows key tap -> toggle centered Launchpad (preserving all Win+* combos & injected SendWinKey)
+                if (_winKeyEnabled && !injected)
                 {
-                    if (vk == VK_TAB && altDown && !IsKeyDown(VK_CONTROL))
+                    bool isWinKey = (vk == VK_LWIN || vk == VK_RWIN);
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
                     {
-                        bool shift = IsKeyDown(VK_SHIFT);
-                        _dispatcher.BeginInvoke(new Action(delegate
+                        if (isWinKey)
                         {
-                            HandleAltTabStep(shift ? -1 : 1);
-                        }));
-                        return new IntPtr(1);
+                            if (!_winKeyDown)
+                            {
+                                _winKeyDown = true;
+                                _winComboUsed = false;
+                            }
+                        }
+                        else if (_winKeyDown)
+                        {
+                            _winComboUsed = true;
+                        }
                     }
-
-                    if (_isOpen)
+                    else if (msg == WM_KEYUP || msg == WM_SYSKEYUP)
                     {
-                        if (vk == VK_ESCAPE)
+                        if (isWinKey && _winKeyDown)
                         {
-                            _dispatcher.BeginInvoke(new Action(delegate { HandleCancel(); }));
-                            return new IntPtr(1);
-                        }
-                        if (vk == VK_LEFT)
-                        {
-                            _dispatcher.BeginInvoke(new Action(delegate { HandleAltTabStep(-1); }));
-                            return new IntPtr(1);
-                        }
-                        if (vk == VK_RIGHT)
-                        {
-                            _dispatcher.BeginInvoke(new Action(delegate { HandleAltTabStep(1); }));
-                            return new IntPtr(1);
-                        }
-                        if (vk == VK_DELETE)
-                        {
-                            _dispatcher.BeginInvoke(new Action(delegate { HandleCloseSelected(); }));
-                            return new IntPtr(1);
+                            bool wasSoloTap = !_winComboUsed;
+                            _winKeyDown = false;
+                            _winComboUsed = false;
+                            if (wasSoloTap)
+                            {
+                                Win32Interop.SendDummyKeyTap();
+                                _dispatcher.BeginInvoke(new Action(delegate { _dock.ToggleLauncher(); }));
+                            }
                         }
                     }
                 }
-                else if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && _isOpen)
+
+                if (_altTabEnabled)
                 {
-                    if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU)
+                    if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN)
                     {
-                        _dispatcher.BeginInvoke(new Action(delegate { HandleCommit(); }));
+                        if (vk == VK_TAB && altDown && !IsKeyDown(VK_CONTROL))
+                        {
+                            bool shift = IsKeyDown(VK_SHIFT);
+                            _dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                HandleAltTabStep(shift ? -1 : 1);
+                            }));
+                            return new IntPtr(1);
+                        }
+
+                        if (_isOpen)
+                        {
+                            if (vk == VK_ESCAPE)
+                            {
+                                _dispatcher.BeginInvoke(new Action(delegate { HandleCancel(); }));
+                                return new IntPtr(1);
+                            }
+                            if (vk == VK_LEFT)
+                            {
+                                _dispatcher.BeginInvoke(new Action(delegate { HandleAltTabStep(-1); }));
+                                return new IntPtr(1);
+                            }
+                            if (vk == VK_RIGHT)
+                            {
+                                _dispatcher.BeginInvoke(new Action(delegate { HandleAltTabStep(1); }));
+                                return new IntPtr(1);
+                            }
+                            if (vk == VK_DELETE)
+                            {
+                                _dispatcher.BeginInvoke(new Action(delegate { HandleCloseSelected(); }));
+                                return new IntPtr(1);
+                            }
+                        }
+                    }
+                    else if ((msg == WM_KEYUP || msg == WM_SYSKEYUP) && _isOpen)
+                    {
+                        if (vk == VK_LMENU || vk == VK_RMENU || vk == VK_MENU)
+                        {
+                            _dispatcher.BeginInvoke(new Action(delegate { HandleCommit(); }));
+                        }
                     }
                 }
             }
@@ -538,10 +594,42 @@ namespace MyDock
 
             ApplyThemeBrushes();
             BuildTiles();
-            UpdateSelectionVisual();
 
-            // Limit width so many windows wrap cleanly on smaller monitors
             System.Windows.Forms.Screen scr = Win32Interop.GetTargetScreen(_config.DockMonitor);
+            _iconsPanel.MaxWidth = Math.Max(320, scr.Bounds.Width * 0.78);
+
+            // Show first so PresentationSource / DPI transform is guaranteed to exist
+            if (!IsVisible)
+            {
+                Show();
+            }
+
+            UpdateSelectionVisual();
+            CenterOnScreen(scr, true);
+
+            // Re-center once WPF finishes final layout pass (fixes off-center when window count changes)
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(delegate
+            {
+                if (IsVisible)
+                {
+                    CenterOnScreen(scr, false);
+                }
+            }));
+
+            // Smooth macOS fade-in
+            _shellWrap.BeginAnimation(UIElement.OpacityProperty, null);
+            _shellWrap.Opacity = 0.0;
+            DoubleAnimation fade = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(120)))
+            {
+                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+            };
+            _shellWrap.BeginAnimation(UIElement.OpacityProperty, fade);
+
+            _altGuardTimer.Start();
+        }
+
+        private void CenterOnScreen(System.Windows.Forms.Screen scr, bool refreshLiquidBackdrop)
+        {
             double dpiX = 1.0, dpiY = 1.0;
             try
             {
@@ -556,48 +644,45 @@ namespace MyDock
 
             double screenW = scr.Bounds.Width / dpiX;
             double screenH = scr.Bounds.Height / dpiY;
-            _screenMinTop = (scr.Bounds.Top / dpiY) + 12.0;
+            double screenLeft = scr.Bounds.Left / dpiX;
+            double screenTop = scr.Bounds.Top / dpiY;
+            double screenBottom = scr.Bounds.Bottom / dpiY;
+
+            _screenMinTop = screenTop + 12.0;
             _iconsPanel.MaxWidth = Math.Max(320, screenW * 0.78);
 
-            if (!IsVisible)
-            {
-                Show();
-            }
+            // Force accurate measurement for the current number of tiles
+            _shellWrap.Measure(new Size(screenW, screenH));
             UpdateLayout();
 
-            Left = (scr.Bounds.Left / dpiX) + ((screenW - ActualWidth) / 2.0);
+            double pillW = ActualWidth > 0 ? ActualWidth : _shellWrap.DesiredSize.Width;
+            double pillH = ActualHeight > 0 ? ActualHeight : _shellWrap.DesiredSize.Height;
+
+            Left = screenLeft + ((screenW - pillW) / 2.0);
             // Position pill slightly below center so the live preview fits cleanly above it
-            Top = (scr.Bounds.Top / dpiY) + ((screenH - ActualHeight) / 2.0) + 95.0;
-            if (Top + ActualHeight > (scr.Bounds.Bottom / dpiY) - 24.0)
+            Top = screenTop + ((screenH - pillH) / 2.0) + 95.0;
+            if (Top + pillH > screenBottom - 24.0)
             {
-                Top = (scr.Bounds.Bottom / dpiY) - ActualHeight - 24.0;
+                Top = screenBottom - pillH - 24.0;
             }
 
-            _liquidGlassLayer.Children.Clear();
-            if (ThemePalette.IsLiquidTheme(_config.Theme))
+            if (refreshLiquidBackdrop)
             {
-                bool isLight = ThemePalette.IsLightTheme(_config.Theme);
-                int pxL = (int)Math.Round((Left + 18) * dpiX);
-                int pxT = (int)Math.Round((Top + 18) * dpiY);
-                int pxW = Math.Max(32, (int)Math.Round((ActualWidth - 36) * dpiX));
-                int pxH = Math.Max(32, (int)Math.Round((ActualHeight - 36) * dpiY));
-                ImageSource refracted = LiquidGlassEngine.CaptureRefractedBackdrop(pxL, pxT, pxW, pxH, isLight);
-                _shadowBg.Background = new SolidColorBrush(Color.FromArgb(45, 0, 0, 0));
-                _liquidGlassLayer.Children.Add(LiquidGlassEngine.CreateLiquidGlassSurface(refracted, isLight, 22.0, isLight ? 0.52 : 0.58));
+                _liquidGlassLayer.Children.Clear();
+                if (ThemePalette.IsLiquidTheme(_config.Theme))
+                {
+                    bool isLight = ThemePalette.IsLightTheme(_config.Theme);
+                    int pxL = (int)Math.Round((Left + 18) * dpiX);
+                    int pxT = (int)Math.Round((Top + 18) * dpiY);
+                    int pxW = Math.Max(32, (int)Math.Round((pillW - 36) * dpiX));
+                    int pxH = Math.Max(32, (int)Math.Round((pillH - 36) * dpiY));
+                    ImageSource refracted = LiquidGlassEngine.CaptureRefractedBackdrop(pxL, pxT, pxW, pxH, isLight);
+                    _shadowBg.Background = new SolidColorBrush(Color.FromArgb(45, 0, 0, 0));
+                    _liquidGlassLayer.Children.Add(LiquidGlassEngine.CreateLiquidGlassSurface(refracted, isLight, 22.0, isLight ? 0.52 : 0.58));
+                }
             }
 
             UpdateLivePreview();
-
-            // Smooth macOS fade-in
-            _shellWrap.BeginAnimation(UIElement.OpacityProperty, null);
-            _shellWrap.Opacity = 0.0;
-            DoubleAnimation fade = new DoubleAnimation(0.0, 1.0, new Duration(TimeSpan.FromMilliseconds(120)))
-            {
-                EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
-            };
-            _shellWrap.BeginAnimation(UIElement.OpacityProperty, fade);
-
-            _altGuardTimer.Start();
         }
 
         private void BuildTiles()

@@ -15,18 +15,28 @@ namespace MyDock
         private readonly DockConfig _config;
         private readonly DockWindow _dock;
 
-        private readonly Brush _cardBrush = new SolidColorBrush(Color.FromArgb(225, 34, 37, 46));
-        private readonly Brush _cardBorder = new SolidColorBrush(Color.FromArgb(40, 255, 255, 255));
-        private readonly Brush _fgBrush = Brushes.White;
-        private readonly Brush _subBrush = new SolidColorBrush(Color.FromRgb(158, 165, 180));
-        private readonly Brush _accentBrush = new SolidColorBrush(Color.FromRgb(56, 130, 246));
+        private Brush _cardBrush;
+        private Brush _cardBorder;
+        private Brush _fgBrush;
+        private Brush _subBrush;
+        private Brush _accentBrush;
+        private bool _isLight;
         private readonly Dictionary<string, Border> _themeButtons = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
         private StackPanel _monitorsPanel = null;
+        private StackPanel _pinnedPanel = null;
 
         public SettingsWindow(DockConfig config, DockWindow dock)
         {
             _config = config;
             _dock = dock;
+
+            ThemePalette palette = ThemePalette.Get(_config.Theme);
+            _isLight = palette.IsLight;
+            _cardBrush = palette.CardBg;
+            _cardBorder = palette.Divider;
+            _fgBrush = palette.Fg;
+            _subBrush = palette.SubFg;
+            _accentBrush = palette.Accent;
 
             Title = "Configurações do MyDock";
             Width = 520;
@@ -37,7 +47,11 @@ namespace MyDock
             Background = Brushes.Transparent;
             ResizeMode = ResizeMode.NoResize;
             FontFamily = new FontFamily("Segoe UI");
-            VectorIcons.ApplyModernScrollBar(this, false);
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
+            VectorIcons.ApplyModernScrollBar(this, _isLight);
 
             try
             {
@@ -49,15 +63,23 @@ namespace MyDock
             }
             catch { }
 
-            Border shell = new Border
+            // Keep DropShadowEffect on a sibling layer so WPF never rasterizes/blurs child text
+            Grid shellWrap = new Grid { Margin = new Thickness(10) };
+            Border shellShadow = new Border
             {
-                Background = new SolidColorBrush(Color.FromArgb(248, 20, 22, 28)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)),
-                BorderThickness = new Thickness(1),
+                Background = palette.PopupBg,
                 CornerRadius = new CornerRadius(16),
-                Margin = new Thickness(10),
                 Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 26, ShadowDepth = 8, Opacity = 0.58 }
             };
+            Border shell = new Border
+            {
+                Background = Brushes.Transparent,
+                BorderBrush = palette.PopupBorder,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(16)
+            };
+            shellWrap.Children.Add(shellShadow);
+            shellWrap.Children.Add(shell);
 
             DockPanel frame = new DockPanel();
 
@@ -67,7 +89,7 @@ namespace MyDock
                 Background = Brushes.Transparent,
                 Padding = new Thickness(18, 14, 14, 12),
                 BorderThickness = new Thickness(0, 0, 0, 1),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(28, 255, 255, 255))
+                BorderBrush = palette.Divider
             };
             titleBar.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
             {
@@ -271,9 +293,14 @@ namespace MyDock
                 _config.Save();
                 _dock.RefreshDockItems(true);
             });
-            AddToggleSwitch(dockCard, "Auto-ocultar Dock", "Revela a Dock ao encostar o mouse na borda inferior", _config.AutoHide, delegate(bool v)
+            AddToggleSwitch(dockCard, "Auto-ocultar Dock", "Esconde sempre e revela ao encostar o mouse na borda inferior", _config.AutoHide, delegate(bool v)
             {
                 _config.AutoHide = v;
+                _config.Save();
+            });
+            AddToggleSwitch(dockCard, "IntelliHide (Auto-Hide inteligente)", "Mantém a Dock visível e esconde só quando uma janela encosta nela", _config.IntelliHide, delegate(bool v)
+            {
+                _config.IntelliHide = v;
                 _config.Save();
             });
 
@@ -296,24 +323,48 @@ namespace MyDock
             addAppBtn.MouseLeftButtonUp += delegate
             {
                 OpenFileDialog dlg = new OpenFileDialog();
-                dlg.Filter = "Aplicativos e Atalhos (*.exe;*.lnk)|*.exe;*.lnk|Todos os arquivos (*.*)|*.*";
+                dlg.Filter = "Aplicativos e Atalhos (*.exe;*.lnk)|*.exe;*.lnk";
                 dlg.Title = "Escolha um aplicativo para fixar na Dock";
                 if (dlg.ShowDialog() == true)
                 {
-                    string target, args, name;
-                    IconExtractor.ResolveShortcut(dlg.FileName, out target, out args, out name);
-                    _config.PinnedApps.Add(new PinnedApp(name, target, args));
-                    _config.Save();
-                    _dock.RefreshDockItems(true);
+                    if (PinnedAppsService.TryAdd(_config, null, dlg.FileName, null) != null)
+                    {
+                        _config.Save();
+                        _dock.RefreshDockItems(true);
+                        RefreshPinnedList();
+                    }
+                    else
+                    {
+                        MessageBox.Show("Escolha um arquivo .exe ou atalho .lnk válido. Apps já fixados não são adicionados duas vezes.",
+                            "MyDock", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
                 }
             };
             dockCard.Children.Add(addAppBtn);
+
+            // SECTION: APPS FIXADOS
+            StackPanel pinnedCard = CreateSectionCard(content, "Apps fixados na Dock");
+            _pinnedPanel = new StackPanel();
+            pinnedCard.Children.Add(_pinnedPanel);
+            RefreshPinnedList();
 
             // SECTION 4: SISTEMA
             StackPanel sysCard = CreateSectionCard(content, "Sistema");
             AddToggleSwitch(sysCard, "Alt+Tab customizado (estilo macOS)", "Substitui o Alt+Tab padrão por uma pílula translúcida com ícones grandes", _config.CustomAltTab, delegate(bool v)
             {
                 _config.CustomAltTab = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(sysCard, "Abrir Launchpad com a tecla Windows", "Toque a tecla Win para abrir centralizado (atalhos Win+E, Win+D etc. continuam funcionando)", _config.LauncherOnWinKey, delegate(bool v)
+            {
+                _config.LauncherOnWinKey = v;
+                _config.Save();
+                _dock.ApplyConfig();
+            });
+            AddToggleSwitch(sysCard, "Atalho global do Launchpad (Ctrl+Alt+Espaço)", "Abre a busca de aplicativos de qualquer lugar; se a combinação estiver ocupada, tenta Ctrl+Shift+Espaço", _config.LauncherHotkeyEnabled, delegate(bool v)
+            {
+                _config.LauncherHotkeyEnabled = v;
                 _config.Save();
                 _dock.ApplyConfig();
             });
@@ -344,12 +395,115 @@ namespace MyDock
             frame.Children.Add(scroll);
 
             shell.Child = frame;
-            Content = shell;
+            Content = shellWrap;
 
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.Key == Key.Escape) Close();
             };
+        }
+
+        private void RefreshPinnedList()
+        {
+            if (_pinnedPanel == null) return;
+            _pinnedPanel.Children.Clear();
+
+            if (_config.PinnedApps.Count == 0)
+            {
+                _pinnedPanel.Children.Add(new TextBlock
+                {
+                    Text = "Nenhum app fixado. Use o botão acima ou arraste um .exe/.lnk para a Dock.",
+                    FontSize = 11.5,
+                    Foreground = _subBrush,
+                    TextWrapping = TextWrapping.Wrap
+                });
+                return;
+            }
+
+            for (int i = 0; i < _config.PinnedApps.Count; i++)
+            {
+                int index = i;
+                PinnedApp app = _config.PinnedApps[i];
+
+                Border row = new Border
+                {
+                    Background = _cardBrush,
+                    BorderBrush = _cardBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(9),
+                    Padding = new Thickness(9, 6, 9, 6),
+                    Margin = new Thickness(0, 3, 0, 3)
+                };
+
+                DockPanel dp = new DockPanel();
+                StackPanel actions = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                actions.Children.Add(CreatePinnedButton("↑", "Mover para a esquerda", delegate { MovePinned(index, -1); }));
+                actions.Children.Add(CreatePinnedButton("↓", "Mover para a direita", delegate { MovePinned(index, 1); }));
+                actions.Children.Add(CreatePinnedButton("✕", "Remover da Dock", delegate { RemovePinned(index); }));
+                DockPanel.SetDock(actions, Dock.Right);
+                dp.Children.Add(actions);
+
+                string label = string.IsNullOrEmpty(app.Name) ? Path.GetFileName(app.ExecutablePath) : app.Name;
+                dp.Children.Add(new TextBlock
+                {
+                    Text = label,
+                    FontSize = 12,
+                    Foreground = _fgBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(0, 0, 8, 0)
+                });
+
+                row.Child = dp;
+                _pinnedPanel.Children.Add(row);
+            }
+        }
+
+        private Button CreatePinnedButton(string text, string tooltip, Action onClick)
+        {
+            Button btn = new Button
+            {
+                Content = text,
+                Width = 27,
+                Height = 25,
+                Margin = new Thickness(3, 0, 0, 0),
+                Background = _cardBrush,
+                Foreground = _fgBrush,
+                BorderBrush = _cardBorder,
+                BorderThickness = new Thickness(1),
+                FontSize = 12,
+                Cursor = Cursors.Hand,
+                ToolTip = tooltip
+            };
+            btn.Click += delegate { onClick(); };
+            return btn;
+        }
+
+        private void MovePinned(int index, int delta)
+        {
+            int target = index + delta;
+            if (index < 0 || index >= _config.PinnedApps.Count ||
+                target < 0 || target >= _config.PinnedApps.Count) return;
+
+            PinnedApp temp = _config.PinnedApps[index];
+            _config.PinnedApps[index] = _config.PinnedApps[target];
+            _config.PinnedApps[target] = temp;
+            _config.Save();
+            _dock.RefreshDockItems(true);
+            RefreshPinnedList();
+        }
+
+        private void RemovePinned(int index)
+        {
+            if (index < 0 || index >= _config.PinnedApps.Count) return;
+            _config.PinnedApps.RemoveAt(index);
+            _config.Save();
+            _dock.RefreshDockItems(true);
+            RefreshPinnedList();
         }
 
         private StackPanel CreateSectionCard(StackPanel parent, string sectionTitle)
@@ -430,7 +584,7 @@ namespace MyDock
                     Text = label,
                     FontSize = 12,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = Brushes.White,
+                    Foreground = _fgBrush,
                     HorizontalAlignment = HorizontalAlignment.Center
                 }
             };
@@ -453,10 +607,14 @@ namespace MyDock
                 bool active = string.Equals(kvp.Key, _config.Theme, StringComparison.OrdinalIgnoreCase);
                 kvp.Value.Background = active
                     ? new SolidColorBrush(Color.FromArgb(65, 56, 130, 246))
-                    : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+                    : (_isLight
+                        ? new SolidColorBrush(Color.FromArgb(40, 0, 0, 0))
+                        : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)));
                 kvp.Value.BorderBrush = active
                     ? _accentBrush
-                    : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255));
+                    : (_isLight
+                        ? new SolidColorBrush(Color.FromArgb(45, 0, 0, 0))
+                        : new SolidColorBrush(Color.FromArgb(30, 255, 255, 255)));
             }
         }
 
@@ -643,7 +801,11 @@ namespace MyDock
 
             Action updateVisual = delegate
             {
-                track.Background = state ? _accentBrush : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255));
+                track.Background = state
+                    ? _accentBrush
+                    : (_isLight
+                        ? new SolidColorBrush(Color.FromArgb(105, 140, 150, 170))
+                        : new SolidColorBrush(Color.FromArgb(65, 255, 255, 255)));
                 knob.HorizontalAlignment = state ? HorizontalAlignment.Right : HorizontalAlignment.Left;
             };
             updateVisual();

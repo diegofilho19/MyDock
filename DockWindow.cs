@@ -42,6 +42,10 @@ namespace MyDock
 
     public class DockWindow : Window
     {
+        private const int LauncherHotkeyId = 0x4D31;
+        private bool _launcherHotkeyRegistered = false;
+        private HwndSource _messageSource = null;
+
         private readonly DockConfig _config;
         private readonly List<DockEntry> _entries = new List<DockEntry>();
         private readonly DispatcherTimer _refreshTimer;
@@ -62,6 +66,7 @@ namespace MyDock
         private double _hideProgress = 0.0; // 0 = visible, 1 = hidden
         private double _targetHideProgress = 0.0;
         private bool _hiddenForFullscreen = false;
+        private bool _windowOverlapsDock = false;
         private double _lastScreenLeft = 0;
         private double _lastScreenW = 0;
         private double _lastScreenBottom = 0;
@@ -70,6 +75,7 @@ namespace MyDock
         private TopBarWindow _topBar = null;
         private AltTabManager _altTab = null;
         private WindowPreviewPopup _previewPopup = null;
+        private AppLauncherPopupWindow _launcherPopup = null;
         private DockEntry _pendingPreviewEntry = null;
         private DockEntry _activePreviewEntry = null;
         private DateTime _hoverChangedAt = DateTime.MinValue;
@@ -92,7 +98,7 @@ namespace MyDock
             _altTab = altTab;
             if (_altTab != null)
             {
-                _altTab.SetEnabled(_config.CustomAltTab);
+                _altTab.UpdateSettings(_config.CustomAltTab, _config.LauncherOnWinKey);
             }
         }
 
@@ -108,6 +114,10 @@ namespace MyDock
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
             AllowDrop = true;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
 
             // Generous transparent canvas above the dock so magnified icons & tooltips never clip
             Width = SystemParameters.PrimaryScreenWidth;
@@ -265,6 +275,16 @@ namespace MyDock
                     {
                         RefreshDockItems(false);
                     }
+
+                    if (_config.IntelliHide && !_config.AutoHide)
+                    {
+                        System.Drawing.Rectangle dockZone = GetDockRestingBoundsPhys(dockScreen, dpiX, dpiY);
+                        _windowOverlapsDock = Win32Interop.IsAnyWindowOverlappingRect(_hwnd, topHwnd, dockZone);
+                    }
+                    else
+                    {
+                        _windowOverlapsDock = false;
+                    }
                 }
             };
 
@@ -287,6 +307,48 @@ namespace MyDock
         {
             _hwnd = new WindowInteropHelper(this).Handle;
             Win32Interop.HideFromAltTab(_hwnd);
+
+            _messageSource = HwndSource.FromHwnd(_hwnd);
+            if (_messageSource != null)
+                _messageSource.AddHook(LauncherHotkeyHook);
+
+            UpdateLauncherHotkey();
+        }
+
+        private IntPtr LauncherHotkeyHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Win32Interop.WM_HOTKEY && wParam.ToInt32() == LauncherHotkeyId)
+            {
+                handled = true;
+                Dispatcher.BeginInvoke(new Action(OpenLauncher));
+            }
+            return IntPtr.Zero;
+        }
+
+        private void UpdateLauncherHotkey()
+        {
+            if (_hwnd == IntPtr.Zero) return;
+
+            if (_config.LauncherHotkeyEnabled && !_launcherHotkeyRegistered)
+            {
+                _launcherHotkeyRegistered = Win32Interop.RegisterHotKey(
+                    _hwnd, LauncherHotkeyId,
+                    Win32Interop.MOD_CONTROL | Win32Interop.MOD_ALT,
+                    Win32Interop.VK_SPACE);
+                if (!_launcherHotkeyRegistered)
+                {
+                    // Ctrl+Alt+Espaço pode estar ocupado; tenta Ctrl+Shift+Espaço.
+                    _launcherHotkeyRegistered = Win32Interop.RegisterHotKey(
+                        _hwnd, LauncherHotkeyId,
+                        Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT,
+                        Win32Interop.VK_SPACE);
+                }
+            }
+            else if (!_config.LauncherHotkeyEnabled && _launcherHotkeyRegistered)
+            {
+                Win32Interop.UnregisterHotKey(_hwnd, LauncherHotkeyId);
+                _launcherHotkeyRegistered = false;
+            }
         }
 
         private void OnLoaded(object sender, RoutedEventArgs e)
@@ -302,6 +364,16 @@ namespace MyDock
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             CompositionTarget.Rendering -= OnRenderFrame;
             _refreshTimer.Stop();
+            if (_launcherHotkeyRegistered && _hwnd != IntPtr.Zero)
+            {
+                Win32Interop.UnregisterHotKey(_hwnd, LauncherHotkeyId);
+                _launcherHotkeyRegistered = false;
+            }
+            if (_messageSource != null)
+            {
+                _messageSource.RemoveHook(LauncherHotkeyHook);
+                _messageSource = null;
+            }
             if (_previewPopup != null)
             {
                 try { _previewPopup.Close(); } catch { }
@@ -416,7 +488,7 @@ namespace MyDock
             }
             if (_altTab != null)
             {
-                _altTab.SetEnabled(_config.CustomAltTab);
+                _altTab.UpdateSettings(_config.CustomAltTab, _config.LauncherOnWinKey);
             }
             if (_config.ShowDock)
             {
@@ -427,6 +499,7 @@ namespace MyDock
                 if (IsVisible) Hide();
             }
             DockConfig.ApplyStartupSetting(_config.StartWithWindows);
+            UpdateLauncherHotkey();
             PositionWindow();
             RefreshDockItems(true);
         }
@@ -441,6 +514,132 @@ namespace MyDock
             _settingsWindow = new SettingsWindow(_config, this);
             _settingsWindow.Show();
             _settingsWindow.Activate();
+        }
+
+        public void ToggleLauncher()
+        {
+            if (_launcherPopup != null && _launcherPopup.IsVisible)
+            {
+                _launcherPopup.SafeClose();
+                _launcherPopup = null;
+                return;
+            }
+            OpenLauncher();
+        }
+
+        public void OpenLauncher()
+        {
+            if (_launcherPopup != null && _launcherPopup.IsLoaded)
+            {
+                _launcherPopup.SafeClose();
+                _launcherPopup = null;
+            }
+
+            System.Windows.Forms.Screen screen = Win32Interop.GetTargetScreen(_config.DockMonitor);
+            double dpiX, dpiY;
+            GetDpiScale(out dpiX, out dpiY);
+
+            double areaLeft = screen.WorkingArea.Left / dpiX;
+            double areaTop = screen.WorkingArea.Top / dpiY;
+            double areaW = screen.WorkingArea.Width / dpiX;
+            double areaH = screen.WorkingArea.Height / dpiY;
+
+            double popupW = 464.0;
+            double popupH = 476.0;
+            double left = areaLeft + Math.Max(8.0, (areaW - popupW) / 2.0);
+            double top = areaTop + Math.Max(8.0, (areaH - popupH) / 2.0);
+
+            _launcherPopup = new AppLauncherPopupWindow(_config, this, left, top);
+            _launcherPopup.Closed += delegate { _launcherPopup = null; };
+            _launcherPopup.Show();
+        }
+
+        private static List<string> FindMatchingRunningKeys(
+            PinnedApp pin,
+            Dictionary<string, List<RunningWindowInfo>> runningByPath,
+            HashSet<string> alreadyMatched)
+        {
+            List<string> matches = new List<string>();
+            if (pin == null) return matches;
+
+            // 1. Exact executable path match
+            if (!string.IsNullOrEmpty(pin.ExecutablePath) && runningByPath.ContainsKey(pin.ExecutablePath))
+            {
+                if (!alreadyMatched.Contains(pin.ExecutablePath))
+                {
+                    matches.Add(pin.ExecutablePath);
+                    return matches;
+                }
+            }
+
+            // 2. Squirrel/Electron launcher match (e.g., Discord/Slack/Notion Update.exe --processStart Discord.exe)
+            string processStartExe = ExtractProcessStartExe(pin.Arguments);
+            string pinDir = !string.IsNullOrEmpty(pin.ExecutablePath)
+                ? System.IO.Path.GetDirectoryName(pin.ExecutablePath)
+                : null;
+            string pinExeName = !string.IsNullOrEmpty(pin.ExecutablePath)
+                ? System.IO.Path.GetFileName(pin.ExecutablePath)
+                : "";
+            bool isUpdater = string.Equals(pinExeName, "Update.exe", StringComparison.OrdinalIgnoreCase);
+
+            foreach (KeyValuePair<string, List<RunningWindowInfo>> kvp in runningByPath)
+            {
+                if (alreadyMatched.Contains(kvp.Key)) continue;
+
+                string runPath = kvp.Key;
+                string runFileName = System.IO.Path.GetFileName(runPath);
+                string runBaseName = System.IO.Path.GetFileNameWithoutExtension(runPath);
+
+                // Match --processStart <ExeName>
+                if (!string.IsNullOrEmpty(processStartExe) &&
+                    string.Equals(runFileName, processStartExe, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(kvp.Key);
+                    continue;
+                }
+
+                // Match versioned subfolder under Update.exe directory (e.g. %LocalAppData%\Discord\app-1.0.x\Discord.exe)
+                if (isUpdater && !string.IsNullOrEmpty(pinDir) &&
+                    runPath.StartsWith(pinDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(kvp.Key);
+                    continue;
+                }
+
+                // Match by pinned name == running exe name (e.g. pinned "Discord" vs Discord.exe)
+                if (!string.IsNullOrEmpty(pin.Name) &&
+                    string.Equals(runBaseName, pin.Name.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    matches.Add(kvp.Key);
+                    continue;
+                }
+            }
+
+            return matches;
+        }
+
+        private static string ExtractProcessStartExe(string args)
+        {
+            if (string.IsNullOrEmpty(args)) return null;
+            const string token = "--processStart";
+            int idx = args.IndexOf(token, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) return null;
+
+            string rest = args.Substring(idx + token.Length).TrimStart(' ', '=', '\t');
+            if (string.IsNullOrEmpty(rest)) return null;
+
+            string value;
+            if (rest.StartsWith("\""))
+            {
+                int end = rest.IndexOf('"', 1);
+                value = end > 1 ? rest.Substring(1, end - 1) : rest.Substring(1);
+            }
+            else
+            {
+                int end = rest.IndexOf(' ');
+                value = end > 0 ? rest.Substring(0, end) : rest;
+            }
+            return System.IO.Path.GetFileName(value.Trim());
         }
 
         public void RefreshDockItems(bool forceRebuild)
@@ -481,14 +680,14 @@ namespace MyDock
                     PinnedIndex = i
                 };
 
-                List<RunningWindowInfo> wins;
-                if (!string.IsNullOrEmpty(pin.ExecutablePath) && runningByPath.TryGetValue(pin.ExecutablePath, out wins))
+                List<string> matchedKeys = FindMatchingRunningKeys(pin, runningByPath, matchedPaths);
+                foreach (string mk in matchedKeys)
                 {
-                    foreach (RunningWindowInfo rw in wins)
+                    foreach (RunningWindowInfo rw in runningByPath[mk])
                     {
                         entry.Windows.Add(rw.Hwnd);
                     }
-                    matchedPaths.Add(pin.ExecutablePath);
+                    matchedPaths.Add(mk);
                 }
 
                 nextEntries.Add(entry);
@@ -689,6 +888,12 @@ namespace MyDock
 
             menu.Items.Add(new Separator());
 
+            MenuItem launcher = new MenuItem { Header = "Launchpad (todos os aplicativos)" };
+            launcher.Click += delegate { OpenLauncher(); };
+            menu.Items.Add(launcher);
+
+            menu.Items.Add(new Separator());
+
             if (entry.IsPinned)
             {
                 if (entry.PinnedIndex > 0)
@@ -721,9 +926,11 @@ namespace MyDock
                 MenuItem pin = new MenuItem { Header = "Fixar na Dock" };
                 pin.Click += delegate
                 {
-                    _config.PinnedApps.Add(new PinnedApp(entry.Name, entry.ExecutablePath, entry.Arguments));
-                    _config.Save();
-                    RefreshDockItems(true);
+                    if (PinnedAppsService.TryAdd(_config, entry.Name, entry.ExecutablePath, entry.Arguments) != null)
+                    {
+                        _config.Save();
+                        RefreshDockItems(true);
+                    }
                 };
                 menu.Items.Add(pin);
             }
@@ -744,6 +951,12 @@ namespace MyDock
         private ContextMenu BuildDockContextMenu()
         {
             ContextMenu menu = new ContextMenu();
+
+            MenuItem launcher = new MenuItem { Header = "Launchpad (todos os aplicativos)" };
+            launcher.Click += delegate { OpenLauncher(); };
+            menu.Items.Add(launcher);
+
+            menu.Items.Add(new Separator());
 
             MenuItem settings = new MenuItem { Header = "Configurações..." };
             settings.Click += delegate { OpenSettings(); };
@@ -793,16 +1006,8 @@ namespace MyDock
             bool changed = false;
             foreach (string file in files)
             {
-                string target;
-                string args;
-                string name;
-                IconExtractor.ResolveShortcut(file, out target, out args, out name);
-
-                if (!string.IsNullOrEmpty(target))
-                {
-                    _config.PinnedApps.Add(new PinnedApp(name, target, args));
+                if (PinnedAppsService.TryAdd(_config, null, file, null) != null)
                     changed = true;
-                }
             }
 
             if (changed)
@@ -812,23 +1017,50 @@ namespace MyDock
             }
         }
 
+        private System.Drawing.Rectangle GetDockRestingBoundsPhys(System.Windows.Forms.Screen dockScreen, double dpiX, double dpiY)
+        {
+            double pillW = _dockBorder.ActualWidth > 40 ? _dockBorder.ActualWidth : 360.0;
+            double pillH = _dockBorder.ActualHeight > 20 ? _dockBorder.ActualHeight : (_effectiveIconSize + 24.0);
+            double pad = 6.0;
+
+            double centerDipX = Left + (Width / 2.0);
+            double dockLeftDip = centerDipX - (pillW / 2.0) - pad;
+            double dockBottomDip = Top + Height - _config.BottomMargin;
+            double dockTopDip = dockBottomDip - pillH - pad;
+
+            int pxL = (int)Math.Round(dockLeftDip * dpiX);
+            int pxT = (int)Math.Round(dockTopDip * dpiY);
+            int pxW = (int)Math.Round((pillW + pad * 2.0) * dpiX);
+            int pxH = (int)Math.Round((pillH + pad * 2.0) * dpiY);
+
+            return new System.Drawing.Rectangle(pxL, pxT, pxW, pxH);
+        }
+
         private void OnRenderFrame(object sender, EventArgs e)
         {
-            // 1. Auto-hide logic using global cursor position
+            // 1. Auto-hide & IntelliHide logic using global cursor position
             Win32Interop.POINT cursor;
             Win32Interop.GetCursorPos(out cursor);
+
+            bool previewHovered = (_previewPopup != null && _previewPopup.IsVisible && _previewPopup.IsPointerInside);
 
             if (_config.AutoHide)
             {
                 System.Drawing.Rectangle b = Win32Interop.GetTargetScreen(_config.DockMonitor).Bounds;
                 bool nearBottom = cursor.X >= b.Left && cursor.X <= b.Right && cursor.Y >= b.Bottom - 6 && cursor.Y <= b.Bottom;
-                if (_isMouseOverDock || nearBottom)
+                _targetHideProgress = (_isMouseOverDock || nearBottom || previewHovered) ? 0.0 : 1.0;
+            }
+            else if (_config.IntelliHide)
+            {
+                System.Drawing.Rectangle b = Win32Interop.GetTargetScreen(_config.DockMonitor).Bounds;
+                bool nearBottom = cursor.X >= b.Left && cursor.X <= b.Right && cursor.Y >= b.Bottom - 6 && cursor.Y <= b.Bottom;
+                if (_windowOverlapsDock && !_isMouseOverDock && !nearBottom && !previewHovered)
                 {
-                    _targetHideProgress = 0.0;
+                    _targetHideProgress = 1.0;
                 }
                 else
                 {
-                    _targetHideProgress = 1.0;
+                    _targetHideProgress = 0.0;
                 }
             }
             else

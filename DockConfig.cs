@@ -39,6 +39,7 @@ namespace MyDock
         public double BackgroundOpacity { get; set; }
         public double TopBarOpacity { get; set; }
         public bool AutoHide { get; set; }
+        public bool IntelliHide { get; set; }
         public bool HideWindowsTaskbar { get; set; }
         public bool ShowDock { get; set; }
         public bool ShowTopBar { get; set; }
@@ -53,6 +54,8 @@ namespace MyDock
         public bool ShowRunningApps { get; set; }
         public bool StartWithWindows { get; set; }
         public bool CustomAltTab { get; set; }
+        public bool LauncherHotkeyEnabled { get; set; }
+        public bool LauncherOnWinKey { get; set; }
         public List<PinnedApp> PinnedApps { get; set; }
 
         public DockConfig()
@@ -64,6 +67,7 @@ namespace MyDock
             BackgroundOpacity = 0.72;
             TopBarOpacity = -1.0;
             AutoHide = false;
+            IntelliHide = false;
             HideWindowsTaskbar = false;
             ShowDock = true;
             ShowTopBar = true;
@@ -78,6 +82,8 @@ namespace MyDock
             ShowRunningApps = true;
             StartWithWindows = false;
             CustomAltTab = true;
+            LauncherHotkeyEnabled = true;
+            LauncherOnWinKey = true;
             PinnedApps = new List<PinnedApp>();
         }
 
