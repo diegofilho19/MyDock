@@ -211,7 +211,7 @@ namespace MyDock
                 float next = Math.Max(0f, Math.Min(1f, AudioDeviceService.GetVolume() + step));
                 AudioDeviceService.SetMute(false);
                 AudioDeviceService.SetVolume(next);
-                _volumeIconHost.Content = VectorIcons.CreateVolumeIcon(_currentFg, next <= 0.001f);
+                _volumeIconHost.Content = VectorIcons.CreateVolumeLevelIcon(_currentFg, next * 100.0, next <= 0.001f);
                 _controlCenterBtn.ToolTip = "Volume: " + Math.Round(next * 100) + "% (scroll para ajustar)";
             };
             rightContainer.Children.Add(_controlCenterBtn);
@@ -513,6 +513,7 @@ namespace MyDock
             RegisterAppBar();
             UpdateStatus();
             _timer.Start();
+            HardwareMonitorService.WarmUpAsync();
         }
 
         private void OnWindowClosed(object sender, EventArgs e)
@@ -670,9 +671,10 @@ namespace MyDock
             bool online = NetworkInterface.GetIsNetworkAvailable();
             _wifiIconHost.Content = VectorIcons.CreateWifiIcon(_currentFg, online);
 
-            // Crisp vector Volume icon
+            // Crisp vector Volume icon reflecting live volume level
             bool muted = AudioDeviceService.GetMute();
-            _volumeIconHost.Content = VectorIcons.CreateVolumeIcon(_currentFg, muted);
+            float curVol = AudioDeviceService.GetVolume();
+            _volumeIconHost.Content = VectorIcons.CreateVolumeLevelIcon(_currentFg, curVol * 100.0, muted);
 
             // Connected Bluetooth device battery indicator (poll every 5s in background)
             if (_btPollTick % 5 == 0)

@@ -40,6 +40,7 @@ namespace MyDock
         public double TopBarOpacity { get; set; }
         public bool AutoHide { get; set; }
         public bool IntelliHide { get; set; }
+        public double AutoHideDelaySeconds { get; set; }
         public bool HideWindowsTaskbar { get; set; }
         public bool ShowDock { get; set; }
         public bool ShowTopBar { get; set; }
@@ -52,6 +53,7 @@ namespace MyDock
         public bool TopBarShowSeconds { get; set; }
         public bool AutoHideOnFullscreen { get; set; }
         public bool ShowRunningApps { get; set; }
+        public bool ShowRecycleBin { get; set; }
         public bool StartWithWindows { get; set; }
         public bool CustomAltTab { get; set; }
         public bool LauncherHotkeyEnabled { get; set; }
@@ -68,6 +70,7 @@ namespace MyDock
             TopBarOpacity = -1.0;
             AutoHide = false;
             IntelliHide = false;
+            AutoHideDelaySeconds = 0.5;
             HideWindowsTaskbar = false;
             ShowDock = true;
             ShowTopBar = true;
@@ -80,6 +83,7 @@ namespace MyDock
             TopBarShowSeconds = false;
             AutoHideOnFullscreen = true;
             ShowRunningApps = true;
+            ShowRecycleBin = true;
             StartWithWindows = false;
             CustomAltTab = true;
             LauncherHotkeyEnabled = true;

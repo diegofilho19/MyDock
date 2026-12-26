@@ -19,6 +19,8 @@ namespace MyDock
         public string ExecutablePath { get; set; }
         public string Arguments { get; set; }
         public bool IsPinned { get; set; }
+        public bool IsRecycleBin { get; set; }
+        public long RecycleBinItemCount { get; set; }
         public int PinnedIndex { get; set; }
         public List<IntPtr> Windows { get; set; }
         public ImageSource Icon { get; set; }
@@ -67,6 +69,7 @@ namespace MyDock
         private double _targetHideProgress = 0.0;
         private bool _hiddenForFullscreen = false;
         private bool _windowOverlapsDock = false;
+        private DateTime _dockUnhoverAt = DateTime.MinValue;
         private double _lastScreenLeft = 0;
         private double _lastScreenW = 0;
         private double _lastScreenBottom = 0;
@@ -80,6 +83,8 @@ namespace MyDock
         private DockEntry _activePreviewEntry = null;
         private DateTime _hoverChangedAt = DateTime.MinValue;
         private DateTime _leftDockAt = DateTime.MinValue;
+        private int _recycleCheckTick = 0;
+        private long _lastRecycleBinCount = 0;
 
         public DockConfig Config { get { return _config; } }
 
@@ -231,6 +236,21 @@ namespace MyDock
             _refreshTimer.Interval = TimeSpan.FromMilliseconds(500);
             _refreshTimer.Tick += delegate
             {
+                if (_config.ShowRecycleBin)
+                {
+                    _recycleCheckTick++;
+                    if (_recycleCheckTick >= 2)
+                    {
+                        _recycleCheckTick = 0;
+                        long rbCount = Win32Interop.GetRecycleBinItemCount();
+                        if (rbCount != _lastRecycleBinCount)
+                        {
+                            _lastRecycleBinCount = rbCount;
+                            RefreshDockItems(true);
+                        }
+                    }
+                }
+
                 if (_config.HideWindowsTaskbar)
                 {
                     Win32Interop.EnsureTaskbarHidden();
@@ -719,13 +739,39 @@ namespace MyDock
                 }
             }
 
+            if (_config.ShowRecycleBin)
+            {
+                long rbCount = Win32Interop.GetRecycleBinItemCount();
+                _lastRecycleBinCount = rbCount;
+                string rbLabel = rbCount == 0
+                    ? "Lixeira (vazia)"
+                    : (rbCount == 1 ? "Lixeira (1 item)" : "Lixeira (" + rbCount + " itens)");
+                nextEntries.Add(new DockEntry
+                {
+                    Name = rbLabel,
+                    ExecutablePath = "shell:RecycleBinFolder",
+                    Arguments = "",
+                    IsPinned = false,
+                    IsRecycleBin = true,
+                    RecycleBinItemCount = rbCount,
+                    PinnedIndex = -1
+                });
+            }
+
             // Build quick signature to avoid unnecessary UI rebuilds
             System.Text.StringBuilder sig = new System.Text.StringBuilder();
             foreach (DockEntry e in nextEntries)
             {
-                sig.Append(e.ExecutablePath).Append('|')
-                   .Append(e.IsPinned ? 'P' : 'R').Append('|')
-                   .Append(e.Windows.Count > 0 ? '1' : '0').Append(';');
+                if (e.IsRecycleBin)
+                {
+                    sig.Append("RB|").Append(e.RecycleBinItemCount > 0 ? 'F' : 'E').Append('|').Append(e.RecycleBinItemCount).Append(';');
+                }
+                else
+                {
+                    sig.Append(e.ExecutablePath).Append('|')
+                       .Append(e.IsPinned ? 'P' : 'R').Append('|')
+                       .Append(e.Windows.Count > 0 ? '1' : '0').Append(';');
+                }
             }
             string newSig = sig.ToString();
 
@@ -745,11 +791,26 @@ namespace MyDock
             _effectiveIconSize = ComputeEffectiveIconSize(nextEntries.Count);
 
             bool separatorAdded = false;
+            bool recycleSeparatorAdded = false;
             bool isLight = ThemePalette.IsLightTheme(_config.Theme);
 
             foreach (DockEntry entry in nextEntries)
             {
-                if (!entry.IsPinned && !separatorAdded && _config.PinnedApps.Count > 0 && hasUnpinnedRunning)
+                if (entry.IsRecycleBin && !recycleSeparatorAdded && _itemsPanel.Children.Count > 0)
+                {
+                    Border sepRb = new Border();
+                    sepRb.Width = 1.5;
+                    sepRb.Height = _effectiveIconSize * 0.72;
+                    sepRb.Margin = new Thickness(8, 0, 8, 8);
+                    sepRb.CornerRadius = new CornerRadius(1);
+                    sepRb.VerticalAlignment = VerticalAlignment.Bottom;
+                    sepRb.Background = new SolidColorBrush(isLight
+                        ? Color.FromArgb(65, 0, 0, 0)
+                        : Color.FromArgb(75, 255, 255, 255));
+                    _itemsPanel.Children.Add(sepRb);
+                    recycleSeparatorAdded = true;
+                }
+                else if (!entry.IsPinned && !entry.IsRecycleBin && !separatorAdded && _config.PinnedApps.Count > 0 && hasUnpinnedRunning)
                 {
                     Border sep = new Border();
                     sep.Width = 1.5;
@@ -764,8 +825,15 @@ namespace MyDock
                     separatorAdded = true;
                 }
 
-                IntPtr fallbackHwnd = entry.Windows.Count > 0 ? entry.Windows[0] : IntPtr.Zero;
-                entry.Icon = IconExtractor.GetIconForPath(entry.ExecutablePath, fallbackHwnd);
+                if (entry.IsRecycleBin)
+                {
+                    entry.Icon = IconExtractor.GetRecycleBinIcon(entry.RecycleBinItemCount > 0);
+                }
+                else
+                {
+                    IntPtr fallbackHwnd = entry.Windows.Count > 0 ? entry.Windows[0] : IntPtr.Zero;
+                    entry.Icon = IconExtractor.GetIconForPath(entry.ExecutablePath, fallbackHwnd);
+                }
 
                 BuildEntryVisual(entry, isLight);
                 _entries.Add(entry);
@@ -838,6 +906,21 @@ namespace MyDock
             }
             entry.BounceOffset = -10.0;
 
+            if (entry.IsRecycleBin)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo
+                    {
+                        FileName = "explorer.exe",
+                        Arguments = "shell:RecycleBinFolder",
+                        UseShellExecute = true
+                    });
+                }
+                catch { }
+                return;
+            }
+
             if (!forceNewInstance && entry.Windows.Count > 0)
             {
                 Win32Interop.FocusOrToggleWindow(entry.Windows[0]);
@@ -866,6 +949,53 @@ namespace MyDock
         private ContextMenu BuildItemContextMenu(DockEntry entry)
         {
             ContextMenu menu = new ContextMenu();
+
+            if (entry.IsRecycleBin)
+            {
+                MenuItem openRb = new MenuItem { Header = "Abrir Lixeira" };
+                openRb.Click += delegate { ActivateOrLaunch(entry, false); };
+                menu.Items.Add(openRb);
+
+                MenuItem emptyRb = new MenuItem
+                {
+                    Header = "Esvaziar Lixeira",
+                    IsEnabled = entry.RecycleBinItemCount > 0
+                };
+                emptyRb.Click += delegate
+                {
+                    try
+                    {
+                        Win32Interop.SHEmptyRecycleBin(_hwnd, null, 0);
+                    }
+                    catch { }
+                    _lastRecycleBinCount = Win32Interop.GetRecycleBinItemCount();
+                    RefreshDockItems(true);
+                };
+                menu.Items.Add(emptyRb);
+
+                menu.Items.Add(new Separator());
+
+                MenuItem hideRb = new MenuItem { Header = "Ocultar Lixeira da Dock" };
+                hideRb.Click += delegate
+                {
+                    _config.ShowRecycleBin = false;
+                    _config.Save();
+                    RefreshDockItems(true);
+                };
+                menu.Items.Add(hideRb);
+
+                menu.Items.Add(new Separator());
+
+                MenuItem settingsRb = new MenuItem { Header = "Configurações..." };
+                settingsRb.Click += delegate { OpenSettings(); };
+                menu.Items.Add(settingsRb);
+
+                MenuItem quitRb = new MenuItem { Header = "Sair do MyDock" };
+                quitRb.Click += delegate { Application.Current.Shutdown(); };
+                menu.Items.Add(quitRb);
+
+                return menu;
+            }
 
             MenuItem openItem = new MenuItem();
             openItem.Header = entry.Windows.Count > 0 ? "Nova janela" : "Abrir";
@@ -1043,28 +1173,43 @@ namespace MyDock
             Win32Interop.GetCursorPos(out cursor);
 
             bool previewHovered = (_previewPopup != null && _previewPopup.IsVisible && _previewPopup.IsPointerInside);
+            bool wantHide = false;
 
             if (_config.AutoHide)
             {
                 System.Drawing.Rectangle b = Win32Interop.GetTargetScreen(_config.DockMonitor).Bounds;
                 bool nearBottom = cursor.X >= b.Left && cursor.X <= b.Right && cursor.Y >= b.Bottom - 6 && cursor.Y <= b.Bottom;
-                _targetHideProgress = (_isMouseOverDock || nearBottom || previewHovered) ? 0.0 : 1.0;
+                wantHide = !(_isMouseOverDock || nearBottom || previewHovered);
             }
             else if (_config.IntelliHide)
             {
                 System.Drawing.Rectangle b = Win32Interop.GetTargetScreen(_config.DockMonitor).Bounds;
                 bool nearBottom = cursor.X >= b.Left && cursor.X <= b.Right && cursor.Y >= b.Bottom - 6 && cursor.Y <= b.Bottom;
-                if (_windowOverlapsDock && !_isMouseOverDock && !nearBottom && !previewHovered)
+                wantHide = (_windowOverlapsDock && !_isMouseOverDock && !nearBottom && !previewHovered);
+            }
+
+            if (wantHide)
+            {
+                double delay = Math.Max(0.0, Math.Min(5.0, _config.AutoHideDelaySeconds));
+                if (delay <= 0.01)
                 {
                     _targetHideProgress = 1.0;
                 }
                 else
                 {
-                    _targetHideProgress = 0.0;
+                    if (_dockUnhoverAt == DateTime.MinValue)
+                    {
+                        _dockUnhoverAt = DateTime.UtcNow;
+                    }
+                    else if ((DateTime.UtcNow - _dockUnhoverAt).TotalSeconds >= delay)
+                    {
+                        _targetHideProgress = 1.0;
+                    }
                 }
             }
             else
             {
+                _dockUnhoverAt = DateTime.MinValue;
                 _targetHideProgress = 0.0;
             }
 

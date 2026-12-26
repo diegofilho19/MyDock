@@ -1354,10 +1354,50 @@ namespace MyDock
         public string ShortcutPath { get; set; }
         public string TargetPath { get; set; }
         public string Arguments { get; set; }
+        public string AppUserModelId { get; set; }
+        public string SearchKeywords { get; set; }
+        public bool IsUwp { get; set; }
     }
 
     public static class InstalledAppsService
     {
+        private const uint SHGFI_DISPLAYNAME = 0x000000200;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHFILEINFO
+        {
+            public IntPtr hIcon;
+            public int iIcon;
+            public uint dwAttributes;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szDisplayName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)]
+            public string szTypeName;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SHGetFileInfo(
+            string pszPath, uint dwFileAttributes, ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
+
+        public static string GetLocalizedDisplayName(string path)
+        {
+            try
+            {
+                SHFILEINFO shfi = new SHFILEINFO();
+                IntPtr res = SHGetFileInfo(path, 0, ref shfi, (uint)Marshal.SizeOf(shfi), SHGFI_DISPLAYNAME);
+                if (res != IntPtr.Zero && !string.IsNullOrEmpty(shfi.szDisplayName))
+                {
+                    string display = shfi.szDisplayName.Trim();
+                    if (display.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                        display = display.Substring(0, display.Length - 4).Trim();
+                    if (!string.IsNullOrEmpty(display))
+                        return display;
+                }
+            }
+            catch { }
+            return Path.GetFileNameWithoutExtension(path);
+        }
+
         private static List<InstalledAppInfo> _cachedApps = null;
         private static readonly object _lock = new object();
 
@@ -1381,6 +1421,10 @@ namespace MyDock
                     ScanFolder(root, byName);
                 }
 
+                // Merge Microsoft Store / UWP / Packaged apps from shell:AppsFolder
+                // so the list matches Windows Start Menu search results.
+                ScanShellAppsFolder(byName);
+
                 List<InstalledAppInfo> list = new List<InstalledAppInfo>(byName.Values);
                 list.Sort(delegate(InstalledAppInfo a, InstalledAppInfo b)
                 {
@@ -1391,6 +1435,80 @@ namespace MyDock
             }
         }
 
+        private static void ScanShellAppsFolder(Dictionary<string, InstalledAppInfo> map)
+        {
+            try
+            {
+                Type shellType = Type.GetTypeFromProgID("Shell.Application");
+                if (shellType == null) return;
+                object shell = Activator.CreateInstance(shellType);
+                object folder = shellType.InvokeMember(
+                    "NameSpace",
+                    System.Reflection.BindingFlags.InvokeMethod,
+                    null, shell, new object[] { "shell:AppsFolder" });
+                if (folder == null) return;
+
+                object items = folder.GetType().InvokeMember(
+                    "Items",
+                    System.Reflection.BindingFlags.InvokeMethod,
+                    null, folder, null);
+                if (items == null) return;
+
+                System.Collections.IEnumerable enumItems = items as System.Collections.IEnumerable;
+                if (enumItems == null) return;
+
+                foreach (object item in enumItems)
+                {
+                    try
+                    {
+                        Type it = item.GetType();
+                        string name = it.InvokeMember("Name", System.Reflection.BindingFlags.GetProperty, null, item, null) as string;
+                        string parsePath = it.InvokeMember("Path", System.Reflection.BindingFlags.GetProperty, null, item, null) as string;
+                        if (string.IsNullOrEmpty(name) || string.IsNullOrEmpty(parsePath)) continue;
+
+                        name = name.Trim();
+                        string lower = name.ToLowerInvariant();
+                        if (lower.Contains("uninstall") || lower.Contains("desinstalar") ||
+                            lower.Contains("readme") || lower.Contains("manual") ||
+                            lower.Contains("website") || lower.Contains("ajuda"))
+                            continue;
+
+                        if (map.ContainsKey(name)) continue;
+
+                        bool isFilePath = File.Exists(parsePath);
+                        if (isFilePath)
+                        {
+                            string target, args, resolvedName;
+                            IconExtractor.ResolveShortcut(parsePath, out target, out args, out resolvedName);
+                            map[name] = new InstalledAppInfo
+                            {
+                                Name = name,
+                                ShortcutPath = parsePath,
+                                TargetPath = !string.IsNullOrEmpty(target) ? target : parsePath,
+                                Arguments = args ?? "",
+                                AppUserModelId = "",
+                                IsUwp = false
+                            };
+                        }
+                        else
+                        {
+                            map[name] = new InstalledAppInfo
+                            {
+                                Name = name,
+                                ShortcutPath = "",
+                                TargetPath = "",
+                                Arguments = "",
+                                AppUserModelId = parsePath,
+                                IsUwp = true
+                            };
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
         private static void ScanFolder(string dir, Dictionary<string, InstalledAppInfo> map)
         {
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
@@ -1399,13 +1517,17 @@ namespace MyDock
             {
                 foreach (string file in Directory.GetFiles(dir, "*.lnk"))
                 {
-                    string name = Path.GetFileNameWithoutExtension(file);
-                    if (string.IsNullOrEmpty(name)) continue;
+                    string rawName = Path.GetFileNameWithoutExtension(file);
+                    if (string.IsNullOrEmpty(rawName)) continue;
 
-                    string lower = name.ToLowerInvariant();
+                    string name = GetLocalizedDisplayName(file);
+                    if (string.IsNullOrEmpty(name)) name = rawName;
+
+                    string lower = (rawName + " " + name).ToLowerInvariant();
                     if (lower.Contains("uninstall") || lower.Contains("desinstalar") ||
                         lower.Contains("readme") || lower.Contains("help") ||
-                        lower.Contains("manual") || lower.Contains("website"))
+                        lower.Contains("manual") || lower.Contains("website") ||
+                        lower.Contains("ajuda"))
                         continue;
 
                     if (!map.ContainsKey(name))
@@ -1456,34 +1578,107 @@ namespace MyDock
             }
         }
 
-        private static readonly HashSet<string> IgnoredExeNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string> NeverShowInTray = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
-            "MyDock.exe", "explorer.exe", "svchost.exe", "conhost.exe", "csrss.exe", "winlogon.exe",
-            "dwm.exe", "sihost.exe", "taskhostw.exe", "ctfmon.exe", "RuntimeBroker.exe",
-            "ShellExperienceHost.exe", "StartMenuExperienceHost.exe", "SearchHost.exe",
-            "SearchIndexer.exe", "TextInputHost.exe", "LockApp.exe", "ShellHost.exe",
-            "ApplicationFrameHost.exe", "backgroundTaskHost.exe", "dllhost.exe",
-            "fontdrvhost.exe", "WmiPrvSE.exe", "spoolsv.exe", "MsMpEng.exe",
-            "msedgewebview2.exe", "WebViewHost.exe", "WidgetService.exe", "Widgets.exe",
-            "PhoneExperienceHost.exe", "SystemSettings.exe", "UserOOBEBroker.exe",
-            "smartscreen.exe", "audiodg.exe", "compattelrunner.exe", "MoUsoCoreWorker.exe",
-            "WindowsTerminal.exe", "OpenConsole.exe", "cmd.exe", "powershell.exe", "pwsh.exe",
-            "crashpad_handler.exe", "steamwebhelper.exe", "firefox.exe", "chrome.exe", "msedge.exe",
-            "brave.exe", "opera.exe", "Code.exe", "nvcontainer.exe", "NVIDIA Overlay.exe"
+            "MyDock.exe",
+            "explorer.exe",
+            "Taskmgr.exe",
+            "svchost.exe",
+            "dllhost.exe",
+            "MoNotificationUx.exe",
+            "firefox.exe",
+            "chrome.exe",
+            "msedge.exe",
+            "brave.exe",
+            "opera.exe"
         };
 
-        private static readonly HashSet<string> AllowedSystemTrayExes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string> AlwaysAllowIfRunning = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
             "SecurityHealthSystray.exe",
-            "OneDrive.exe"
+            "OneDrive.exe",
+            "nvcontainer.exe",
+            "RadeonSoftware.exe",
+            "vgtray.exe"
         };
+
+        private static string ExpandKnownFolderGuid(string rawPath)
+        {
+            if (string.IsNullOrEmpty(rawPath)) return "";
+            string p = rawPath.Trim();
+            if (p.StartsWith("{6D809377-6AF0-444B-8957-A3773F02200E}", StringComparison.OrdinalIgnoreCase))
+                return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + p.Substring(38);
+            if (p.StartsWith("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", StringComparison.OrdinalIgnoreCase))
+                return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) + p.Substring(38);
+            if (p.StartsWith("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", StringComparison.OrdinalIgnoreCase))
+                return Environment.GetFolderPath(Environment.SpecialFolder.System) + p.Substring(38);
+            if (p.StartsWith("{F38BF404-1D43-42F2-9305-67DE0B28FC23}", StringComparison.OrdinalIgnoreCase))
+                return Environment.GetFolderPath(Environment.SpecialFolder.Windows) + p.Substring(38);
+            return p;
+        }
+
+        private static Dictionary<string, string> ReadKnownTrayExeTooltips()
+        {
+            // Maps full exe path (and fallback exe filename) -> tooltip label from Windows 11 NotifyIconSettings
+            Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using (Microsoft.Win32.RegistryKey root = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Control Panel\NotifyIconSettings"))
+                {
+                    if (root == null) return map;
+                    foreach (string subName in root.GetSubKeyNames())
+                    {
+                        try
+                        {
+                            using (Microsoft.Win32.RegistryKey sub = root.OpenSubKey(subName))
+                            {
+                                if (sub == null) continue;
+                                string rawExe = sub.GetValue("ExecutablePath") as string;
+                                if (string.IsNullOrEmpty(rawExe)) continue;
+
+                                string expanded = ExpandKnownFolderGuid(rawExe);
+                                string tip = sub.GetValue("InitialTooltip") as string;
+                                if (!string.IsNullOrEmpty(tip))
+                                {
+                                    tip = tip.Trim();
+                                    // Keep tooltips concise and clean
+                                    int dashIdx = tip.IndexOf(" — ");
+                                    if (dashIdx > 0) tip = tip.Substring(0, dashIdx).Trim();
+                                    if (tip.Length > 36) tip = tip.Substring(0, 36).Trim();
+                                }
+                                else
+                                {
+                                    tip = "";
+                                }
+
+                                string fileName = Path.GetFileName(expanded);
+                                if (!string.IsNullOrEmpty(expanded))
+                                {
+                                    string existing;
+                                    if (!map.TryGetValue(expanded, out existing) || string.IsNullOrEmpty(existing))
+                                        map[expanded] = tip;
+                                }
+                                if (!string.IsNullOrEmpty(fileName))
+                                {
+                                    string existing;
+                                    if (!map.TryGetValue(fileName, out existing) || string.IsNullOrEmpty(existing))
+                                        map[fileName] = tip;
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                }
+            }
+            catch { }
+            return map;
+        }
 
         public static List<TrayAppInfo> GetBackgroundTrayApps()
         {
-            Dictionary<string, TrayAppInfo> byKey = new Dictionary<string, TrayAppInfo>(StringComparer.OrdinalIgnoreCase);
-            HashSet<string> seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, TrayAppInfo> byExePath = new Dictionary<string, TrayAppInfo>(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> knownTray = ReadKnownTrayExeTooltips();
             int mySession = Process.GetCurrentProcess().SessionId;
-            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
             try
             {
@@ -1499,51 +1694,64 @@ namespace MyDock
 
                         string exeName = Path.GetFileName(path);
                         if (string.IsNullOrEmpty(exeName)) continue;
+                        if (NeverShowInTray.Contains(exeName)) continue;
 
-                        bool isAllowedSystem = AllowedSystemTrayExes.Contains(exeName);
-                        if (!isAllowedSystem)
+                        // Keep only processes registered in Windows 11 NotifyIconSettings OR explicitly allowed system tray apps
+                        string tooltip;
+                        bool isKnownTray = knownTray.TryGetValue(path, out tooltip);
+                        if (!isKnownTray)
                         {
-                            if (IgnoredExeNames.Contains(exeName)) continue;
-                            if (path.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
+                            isKnownTray = knownTray.TryGetValue(exeName, out tooltip);
+                        }
+                        if (!isKnownTray && !AlwaysAllowIfRunning.Contains(exeName))
+                            continue;
 
-                            // Skip apps that already have a visible normal window on the desktop/Dock
+                        // Ensure the executable actually has an embedded icon so no blank placeholder icons appear
+                        if (!AlwaysAllowIfRunning.Contains(exeName) && !HasEmbeddedIcon(path))
+                            continue;
+
+                        // Skip browsers that only show a tray icon during temporary events (camera/mic sharing)
+                        if (string.Equals(exeName, "firefox.exe", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(exeName, "chrome.exe", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(exeName, "msedge.exe", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(exeName, "brave.exe", StringComparison.OrdinalIgnoreCase))
+                        {
                             if (p.MainWindowHandle != IntPtr.Zero && Win32Interop.IsWindowVisible(p.MainWindowHandle))
                                 continue;
-
-                            string lower = exeName.ToLowerInvariant();
-                            if (lower.Contains("helper") || lower.Contains("crash") ||
-                                lower.Contains("updater") || lower.Contains("broker") ||
-                                lower.Contains("service") || lower.Contains("daemon") ||
-                                lower.Contains("agent") || lower.Contains("server") ||
-                                lower.Contains("worker") || lower.Contains("host") ||
-                                lower.Contains("node.exe") || lower.Contains("python"))
-                                continue;
                         }
 
-                        // Skip headless/background binaries that have NO embedded icon (prevents generic blank icons)
-                        if (!HasEmbeddedIcon(path)) continue;
-
-                        string friendly = Path.GetFileNameWithoutExtension(path);
-                        try
+                        // Deduplicate by exact executable path (preferring an instance with a main window handle)
+                        TrayAppInfo existing;
+                        if (byExePath.TryGetValue(path, out existing))
                         {
-                            FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(path);
-                            if (!string.IsNullOrEmpty(fvi.ProductName) && fvi.ProductName.Length <= 32)
-                                friendly = fvi.ProductName.Trim();
-                            else if (!string.IsNullOrEmpty(fvi.FileDescription) && fvi.FileDescription.Length <= 32)
-                                friendly = fvi.FileDescription.Trim();
+                            if (existing.MainWindowHandle == IntPtr.Zero && p.MainWindowHandle != IntPtr.Zero)
+                            {
+                                existing.MainWindowHandle = p.MainWindowHandle;
+                                existing.ProcessId = p.Id;
+                            }
+                            continue;
                         }
-                        catch { }
+
+                        string friendly = !string.IsNullOrEmpty(tooltip) ? tooltip : Path.GetFileNameWithoutExtension(path);
+                        if (string.IsNullOrEmpty(tooltip))
+                        {
+                            try
+                            {
+                                FileVersionInfo fvi = FileVersionInfo.GetVersionInfo(path);
+                                if (!string.IsNullOrEmpty(fvi.ProductName) && fvi.ProductName.Length <= 32)
+                                    friendly = fvi.ProductName.Trim();
+                                else if (!string.IsNullOrEmpty(fvi.FileDescription) && fvi.FileDescription.Length <= 32)
+                                    friendly = fvi.FileDescription.Trim();
+                            }
+                            catch { }
+                        }
 
                         if (string.Equals(exeName, "SecurityHealthSystray.exe", StringComparison.OrdinalIgnoreCase))
                             friendly = "Segurança do Windows";
+                        else if (string.Equals(exeName, "nvcontainer.exe", StringComparison.OrdinalIgnoreCase))
+                            friendly = "NVIDIA";
 
-                        // Deduplicate by friendly name AND by install folder (prevents duplicate suite icons)
-                        string dir = Path.GetDirectoryName(path) ?? "";
-                        if (byKey.ContainsKey(friendly)) continue;
-                        if (!isAllowedSystem && !string.IsNullOrEmpty(dir) && seenDirs.Contains(dir)) continue;
-
-                        seenDirs.Add(dir);
-                        byKey[friendly] = new TrayAppInfo
+                        byExePath[path] = new TrayAppInfo
                         {
                             Name = friendly,
                             ExecutablePath = path,
@@ -1560,7 +1768,7 @@ namespace MyDock
             }
             catch { }
 
-            List<TrayAppInfo> list = new List<TrayAppInfo>(byKey.Values);
+            List<TrayAppInfo> list = new List<TrayAppInfo>(byExePath.Values);
             list.Sort(delegate(TrayAppInfo a, TrayAppInfo b)
             {
                 return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);

@@ -87,6 +87,10 @@ namespace MyDock
         private static bool _diskCounterTried = false;
         private static List<PerformanceCounter> _thermalCounters = null;
         private static bool _thermalCountersTried = false;
+        private static bool _wmiThermalFailed = false;
+        private static HardwareSnapshot _lastSnapshot = null;
+        private static bool _warmedUp = false;
+        private static readonly object _snapLock = new object();
 
         private static ulong ToUInt64(FILETIME ft)
         {
@@ -213,7 +217,8 @@ namespace MyDock
             }
             catch { }
 
-            // 2. Fallback: WMI MSAcpi_ThermalZoneTemperature (works if elevated / allowed)
+            // 2. Fallback: WMI MSAcpi_ThermalZoneTemperature (skip if already failed once without admin)
+            if (_wmiThermalFailed) return 0;
             try
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT CurrentTemperature FROM MSAcpi_ThermalZoneTemperature"))
@@ -226,9 +231,13 @@ namespace MyDock
                         if (c > maxC && c < 120) maxC = c;
                     }
                     if (maxC > 10) return Math.Round(maxC, 0);
+                    _wmiThermalFailed = true;
                 }
             }
-            catch { }
+            catch
+            {
+                _wmiThermalFailed = true;
+            }
 
             return 0;
         }
@@ -271,7 +280,7 @@ namespace MyDock
                 using (Process p = Process.Start(psi))
                 {
                     string output = p.StandardOutput.ReadToEnd();
-                    p.WaitForExit(1500);
+                    p.WaitForExit(1000);
                     if (string.IsNullOrEmpty(output)) return false;
 
                     string firstLine = output.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
@@ -321,12 +330,26 @@ namespace MyDock
             return _cachedFallbackGpuName;
         }
 
-        public static HardwareSnapshot CaptureDetailedSnapshot(int latestCpuPercent)
+        public static void WarmUpAsync()
+        {
+            if (_warmedUp) return;
+            _warmedUp = true;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    int cpu = GetCpuUsagePercent();
+                    CaptureDetailedSnapshot(cpu);
+                }
+                catch { }
+            });
+        }
+
+        public static HardwareSnapshot GetCachedOrFastSnapshot(int latestCpuPercent)
         {
             HardwareSnapshot snap = new HardwareSnapshot();
             snap.CpuName = GetCpuName();
             snap.CpuUsagePercent = latestCpuPercent;
-            snap.CpuTempCelsius = GetCpuTemperatureCelsius();
 
             int ramPct;
             double ramUsed, ramTotal;
@@ -335,13 +358,31 @@ namespace MyDock
             snap.RamUsedGb = ramUsed;
             snap.RamTotalGb = ramTotal;
 
-            if (!QueryNvidiaGpu(snap))
+            HardwareSnapshot prev;
+            lock (_snapLock) { prev = _lastSnapshot; }
+            if (prev != null)
             {
-                snap.GpuName = GetFallbackGpuName();
+                snap.CpuTempCelsius = prev.CpuTempCelsius;
+                snap.GpuName = prev.GpuName;
+                snap.GpuUsagePercent = prev.GpuUsagePercent;
+                snap.GpuTempCelsius = prev.GpuTempCelsius;
+                snap.GpuVramUsedGb = prev.GpuVramUsedGb;
+                snap.GpuVramTotalGb = prev.GpuVramTotalGb;
+                snap.DiskActivityPercent = prev.DiskActivityPercent;
+                if (prev.Drives != null && prev.Drives.Count > 0)
+                {
+                    snap.Drives = new List<DriveUsageInfo>(prev.Drives);
+                }
             }
+            if (snap.Drives.Count == 0)
+            {
+                PopulateDrives(snap);
+            }
+            return snap;
+        }
 
-            snap.DiskActivityPercent = GetDiskActivityPercent();
-
+        private static void PopulateDrives(HardwareSnapshot snap)
+        {
             try
             {
                 foreach (DriveInfo di in DriveInfo.GetDrives())
@@ -366,7 +407,44 @@ namespace MyDock
                 }
             }
             catch { }
+        }
 
+        public static HardwareSnapshot CaptureDetailedSnapshot(int latestCpuPercent)
+        {
+            HardwareSnapshot snap = new HardwareSnapshot();
+            snap.CpuName = GetCpuName();
+            snap.CpuUsagePercent = latestCpuPercent;
+
+            int ramPct;
+            double ramUsed, ramTotal;
+            GetRamUsage(out ramPct, out ramUsed, out ramTotal);
+            snap.RamUsagePercent = ramPct;
+            snap.RamUsedGb = ramUsed;
+            snap.RamTotalGb = ramTotal;
+
+            // Run GPU query in parallel with thermal/disk counters so opening is much faster
+            bool hasNvidia = false;
+            System.Threading.ManualResetEvent gpuDone = new System.Threading.ManualResetEvent(false);
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { hasNvidia = QueryNvidiaGpu(snap); }
+                catch { }
+                finally { gpuDone.Set(); }
+            });
+
+            snap.CpuTempCelsius = GetCpuTemperatureCelsius();
+            snap.DiskActivityPercent = GetDiskActivityPercent();
+            PopulateDrives(snap);
+
+            gpuDone.WaitOne(1200);
+            gpuDone.Close();
+
+            if (!hasNvidia)
+            {
+                snap.GpuName = GetFallbackGpuName();
+            }
+
+            lock (_snapLock) { _lastSnapshot = snap; }
             return snap;
         }
     }

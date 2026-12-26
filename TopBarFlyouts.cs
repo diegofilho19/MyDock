@@ -69,9 +69,103 @@ namespace MyDock
 
         public static UIElement CreateSunIcon(Brush brush)
         {
-            return CreatePathIcon(
-                "M12,7 A5,5 0 1,0 12,17 A5,5 0 1,0 12,7 M12,2 V4 M12,20 V22 M2,12 H4 M20,12 H22 M4.9,4.9 L6.3,6.3 M17.7,17.7 L19.1,19.1 M19.1,4.9 L17.7,6.3 M6.3,17.7 L4.9,19.1",
-                15, brush, true);
+            return CreateSunLevelIcon(brush, 100.0);
+        }
+
+        public static UIElement CreateSunLevelIcon(Brush brush, double percent)
+        {
+            double t = Math.Max(0.0, Math.Min(1.0, percent / 100.0));
+
+            // Shared 24x24 coordinate space so core & rays stay perfectly concentric and never stretch independently
+            Canvas canvas = new Canvas { Width = 24, Height = 24 };
+
+            System.Windows.Shapes.Path rays = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M12,1.8 V4.8 M12,19.2 V22.2 M1.8,12 H4.8 M19.2,12 H22.2 M4.8,4.8 L6.9,6.9 M17.1,17.1 L19.2,19.2 M19.2,4.8 L17.1,6.9 M6.9,17.1 L4.8,19.2"),
+                Stretch = Stretch.None,
+                Stroke = brush,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                Opacity = 0.18 + (0.82 * t)
+            };
+            TransformGroup raysTg = new TransformGroup();
+            raysTg.Children.Add(new ScaleTransform(0.45 + (0.55 * t), 0.45 + (0.55 * t), 12.0, 12.0));
+            raysTg.Children.Add(new RotateTransform(t * 45.0, 12.0, 12.0));
+            rays.RenderTransform = raysTg;
+
+            double coreR = 3.8 + (1.2 * t);
+            System.Windows.Shapes.Ellipse core = new System.Windows.Shapes.Ellipse
+            {
+                Width = coreR * 2.0,
+                Height = coreR * 2.0,
+                Stroke = brush,
+                StrokeThickness = 1.9,
+                Fill = new SolidColorBrush(Color.FromArgb((byte)(10 + (110 * t)), 255, 255, 255))
+            };
+            if (brush is SolidColorBrush)
+            {
+                Color c = ((SolidColorBrush)brush).Color;
+                core.Fill = new SolidColorBrush(Color.FromArgb((byte)(15 + (140 * t)), c.R, c.G, c.B));
+            }
+            Canvas.SetLeft(core, 12.0 - coreR);
+            Canvas.SetTop(core, 12.0 - coreR);
+
+            canvas.Children.Add(rays);
+            canvas.Children.Add(core);
+
+            Viewbox vb = new Viewbox
+            {
+                Width = 17,
+                Height = 17,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = canvas
+            };
+            return vb;
+        }
+
+        public static int GetVolumeTier(double percent, bool muted)
+        {
+            if (muted || percent <= 0.5) return 0;
+            if (percent <= 33.0) return 1;
+            if (percent <= 66.0) return 2;
+            return 3;
+        }
+
+        public static UIElement CreateVolumeLevelIcon(Brush brush, double percent, bool muted)
+        {
+            int tier = GetVolumeTier(percent, muted);
+            if (tier == 0)
+            {
+                return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,9 L21,15 M21,9 L16,15", 15, brush, true);
+            }
+            if (tier == 1)
+            {
+                return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z", 15, brush, true);
+            }
+            if (tier == 2)
+            {
+                return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,8.5 C17.8,10.3 17.8,13.7 16,15.5", 15, brush, true);
+            }
+            return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,8.5 C17.8,10.3 17.8,13.7 16,15.5 M18.8,6 C21.8,9.2 21.8,14.8 18.8,18", 15, brush, true);
+        }
+
+        public static void PulseIconScale(FrameworkElement el)
+        {
+            if (el == null) return;
+            ScaleTransform st = el.RenderTransform as ScaleTransform;
+            if (st == null)
+            {
+                st = new ScaleTransform(1.0, 1.0);
+                el.RenderTransformOrigin = new Point(0.5, 0.5);
+                el.RenderTransform = st;
+            }
+            CubicEase ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            DoubleAnimation anim = new DoubleAnimation(1.20, 1.0, new Duration(TimeSpan.FromMilliseconds(160))) { EasingFunction = ease };
+            st.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+            st.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
         }
 
         public static UIElement CreatePowerIcon(Brush brush)
@@ -330,9 +424,80 @@ namespace MyDock
         }
     }
 
+    public class TodoItem
+    {
+        public string Id { get; set; }
+        public string Text { get; set; }
+        public bool Done { get; set; }
+        public DateTime CreatedAt { get; set; }
+
+        public TodoItem()
+        {
+            Id = Guid.NewGuid().ToString("N");
+            Text = "";
+            Done = false;
+            CreatedAt = DateTime.Now;
+        }
+    }
+
+    public static class TodoStore
+    {
+        private static string FilePath
+        {
+            get
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "MyDock");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                return Path.Combine(dir, "todos.xml");
+            }
+        }
+
+        public static List<TodoItem> Load()
+        {
+            try
+            {
+                string p = FilePath;
+                if (File.Exists(p))
+                {
+                    System.Xml.Serialization.XmlSerializer ser =
+                        new System.Xml.Serialization.XmlSerializer(typeof(List<TodoItem>));
+                    using (FileStream fs = File.OpenRead(p))
+                    {
+                        List<TodoItem> items = ser.Deserialize(fs) as List<TodoItem>;
+                        if (items != null) return items;
+                    }
+                }
+            }
+            catch { }
+            return new List<TodoItem>();
+        }
+
+        public static void Save(List<TodoItem> items)
+        {
+            try
+            {
+                System.Xml.Serialization.XmlSerializer ser =
+                    new System.Xml.Serialization.XmlSerializer(typeof(List<TodoItem>));
+                using (FileStream fs = File.Create(FilePath))
+                {
+                    ser.Serialize(fs, items ?? new List<TodoItem>());
+                }
+            }
+            catch { }
+        }
+    }
+
     public class CalendarPopupWindow : Window
     {
         private bool _isClosing = false;
+        private readonly List<TodoItem> _todos;
+        private readonly ThemePalette _pal;
+        private readonly StackPanel _todoListPanel;
+        private readonly TextBlock _counterText;
+        private readonly Border _counterBadge;
+        private readonly TextBlock _clearDoneBtn;
 
         public void SafeClose()
         {
@@ -352,28 +517,49 @@ namespace MyDock
             Topmost = true;
             ShowInTaskbar = false;
             ResizeMode = ResizeMode.NoResize;
-            Width = 300;
+            Width = 576;
             SizeToContent = SizeToContent.Height;
+            UseLayoutRounding = true;
+            SnapsToDevicePixels = true;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.ClearType);
 
-            ThemePalette pal = ThemePalette.Get(config.Theme);
-            VectorIcons.ApplyModernScrollBar(this, pal.IsLight);
-            Brush bgBrush = pal.PopupBg;
-            Brush borderBrush = pal.PopupBorder;
-            Brush fgBrush = pal.Fg;
-            Brush subBrush = pal.SubFg;
+            _pal = ThemePalette.Get(config.Theme);
+            _todos = TodoStore.Load();
+            VectorIcons.ApplyModernScrollBar(this, _pal.IsLight);
 
-            Border card = new Border
+            Brush bgBrush = _pal.PopupBg;
+            Brush borderBrush = _pal.PopupBorder;
+            Brush fgBrush = _pal.Fg;
+            Brush subBrush = _pal.SubFg;
+
+            // Keep DropShadowEffect on a sibling layer so WPF never blurs text inside
+            Grid wrap = new Grid { Margin = new Thickness(8) };
+            Border shadow = new Border
             {
                 Background = bgBrush,
+                CornerRadius = new CornerRadius(14),
+                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 20, ShadowDepth = 5, Opacity = 0.45 }
+            };
+            Border card = new Border
+            {
+                Background = Brushes.Transparent,
                 BorderBrush = borderBrush,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(16),
-                Margin = new Thickness(8),
-                Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 20, ShadowDepth = 5, Opacity = 0.45 }
+                Padding = new Thickness(16)
             };
+            wrap.Children.Add(shadow);
+            wrap.Children.Add(card);
 
-            StackPanel sp = new StackPanel();
+            // Side-by-side layout: Calendar (left) | Divider | ToDo (right)
+            Grid mainGrid = new Grid();
+            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(252) });
+            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+            mainGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            // LEFT: Clock + Date + Month Grid
+            StackPanel leftPanel = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
             DateTime now = DateTime.Now;
             CultureInfo pt = new CultureInfo("pt-BR");
 
@@ -390,25 +576,212 @@ namespace MyDock
             {
                 Text = char.ToUpper(fullDate[0]) + fullDate.Substring(1),
                 FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 12.5,
+                FontSize = 12,
                 Foreground = subBrush,
                 HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 12)
             };
 
-            sp.Children.Add(timeLbl);
-            sp.Children.Add(dateLbl);
-            sp.Children.Add(BuildMonthGrid(now, fgBrush, subBrush));
+            leftPanel.Children.Add(timeLbl);
+            leftPanel.Children.Add(dateLbl);
+            leftPanel.Children.Add(BuildMonthGrid(now, fgBrush, subBrush));
+            Grid.SetColumn(leftPanel, 0);
+            mainGrid.Children.Add(leftPanel);
 
-            card.Child = sp;
-            Content = card;
+            // DIVIDER
+            Border vDivider = new Border
+            {
+                Background = _pal.Divider,
+                Margin = new Thickness(0, 2, 0, 2)
+            };
+            Grid.SetColumn(vDivider, 1);
+            mainGrid.Children.Add(vDivider);
+
+            // RIGHT: ToDo / Lembretes
+            DockPanel rightPanel = new DockPanel { Margin = new Thickness(14, 0, 0, 0) };
+
+            // Header with title, 0/N counter badge, and Clear Done action
+            DockPanel todoHeader = new DockPanel { Margin = new Thickness(0, 2, 0, 10) };
+
+            _clearDoneBtn = new TextBlock
+            {
+                Text = "Limpar feitos",
+                FontSize = 11,
+                Foreground = subBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                Visibility = Visibility.Collapsed
+            };
+            _clearDoneBtn.MouseEnter += delegate { _clearDoneBtn.Foreground = fgBrush; };
+            _clearDoneBtn.MouseLeave += delegate { _clearDoneBtn.Foreground = subBrush; };
+            _clearDoneBtn.MouseLeftButtonUp += delegate
+            {
+                _todos.RemoveAll(delegate(TodoItem t) { return t.Done; });
+                TodoStore.Save(_todos);
+                RebuildTodoList();
+            };
+            DockPanel.SetDock(_clearDoneBtn, Dock.Right);
+            todoHeader.Children.Add(_clearDoneBtn);
+
+            StackPanel titleWrap = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            titleWrap.Children.Add(new TextBlock
+            {
+                Text = "Lembretes",
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 13.5,
+                Foreground = fgBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            });
+
+            _counterText = new TextBlock
+            {
+                Text = "0/0",
+                FontFamily = new FontFamily("Segoe UI Semibold"),
+                FontSize = 11,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _counterBadge = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(7, 2, 7, 2),
+                Background = _pal.Accent,
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = _counterText
+            };
+            titleWrap.Children.Add(_counterBadge);
+            todoHeader.Children.Add(titleWrap);
+
+            DockPanel.SetDock(todoHeader, Dock.Top);
+            rightPanel.Children.Add(todoHeader);
+
+            // Input row (TextBox + placeholder + Add button)
+            Grid inputRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
+            inputRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
+
+            Border inputBorder = new Border
+            {
+                Background = _pal.CardBg,
+                BorderBrush = _pal.Divider,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Height = 30,
+                Padding = new Thickness(8, 0, 8, 0)
+            };
+            Grid inputInner = new Grid();
+            TextBlock placeholder = new TextBlock
+            {
+                Text = "Novo lembrete...",
+                FontSize = 12,
+                Foreground = subBrush,
+                Opacity = 0.72,
+                VerticalAlignment = VerticalAlignment.Center,
+                IsHitTestVisible = false
+            };
+            TextBox todoInput = new TextBox
+            {
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Foreground = fgBrush,
+                CaretBrush = fgBrush,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Padding = new Thickness(0)
+            };
+            todoInput.TextChanged += delegate
+            {
+                placeholder.Visibility = string.IsNullOrEmpty(todoInput.Text)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            };
+            inputInner.Children.Add(placeholder);
+            inputInner.Children.Add(todoInput);
+            inputBorder.Child = inputInner;
+            Grid.SetColumn(inputBorder, 0);
+            inputRow.Children.Add(inputBorder);
+
+            Border addBtn = new Border
+            {
+                Width = 30,
+                Height = 30,
+                CornerRadius = new CornerRadius(8),
+                Background = _pal.Accent,
+                Cursor = Cursors.Hand,
+                ToolTip = "Adicionar lembrete",
+                Child = new TextBlock
+                {
+                    Text = "+",
+                    FontSize = 17,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, -2, 0, 0)
+                }
+            };
+            Action submitTodo = delegate
+            {
+                string txt = (todoInput.Text ?? "").Trim();
+                if (string.IsNullOrEmpty(txt)) return;
+                _todos.Add(new TodoItem { Text = txt, Done = false, CreatedAt = DateTime.Now });
+                TodoStore.Save(_todos);
+                todoInput.Text = "";
+                RebuildTodoList();
+                todoInput.Focus();
+            };
+            addBtn.MouseLeftButtonUp += delegate { submitTodo(); };
+            addBtn.MouseEnter += delegate { addBtn.Opacity = 0.88; };
+            addBtn.MouseLeave += delegate { addBtn.Opacity = 1.0; };
+            todoInput.KeyDown += delegate(object s, KeyEventArgs e)
+            {
+                if (e.Key == Key.Enter)
+                {
+                    e.Handled = true;
+                    submitTodo();
+                }
+            };
+            Grid.SetColumn(addBtn, 2);
+            inputRow.Children.Add(addBtn);
+
+            DockPanel.SetDock(inputRow, Dock.Top);
+            rightPanel.Children.Add(inputRow);
+
+            // Scrollable list of todos
+            _todoListPanel = new StackPanel();
+            ScrollViewer todoScroll = new ScrollViewer
+            {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                MaxHeight = 204,
+                Content = _todoListPanel
+            };
+            rightPanel.Children.Add(todoScroll);
+
+            RebuildTodoList();
+
+            Grid.SetColumn(rightPanel, 2);
+            mainGrid.Children.Add(rightPanel);
+
+            card.Child = mainGrid;
+            Content = wrap;
 
             Loaded += delegate
             {
                 Left = VectorIcons.ClampPopupLeft(config, this, centerX - ActualWidth / 2.0);
                 Top = topY + 4;
                 Activate();
-                VectorIcons.AnimatePopupEntrance(card);
+                VectorIcons.AnimatePopupEntrance(wrap);
             };
 
             Closing += delegate { _isClosing = true; };
@@ -417,6 +790,174 @@ namespace MyDock
             {
                 if (e.Key == Key.Escape) SafeClose();
             };
+        }
+
+        private void RebuildTodoList()
+        {
+            if (_todoListPanel == null) return;
+            _todoListPanel.Children.Clear();
+
+            int total = _todos.Count;
+            int done = 0;
+            foreach (TodoItem t in _todos)
+            {
+                if (t.Done) done++;
+            }
+
+            _counterText.Text = done + "/" + total;
+            bool allDone = total > 0 && done == total;
+            _counterBadge.Background = allDone
+                ? new SolidColorBrush(Color.FromRgb(34, 197, 94))
+                : (total == 0
+                    ? new SolidColorBrush(_pal.IsLight ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(45, 255, 255, 255))
+                    : _pal.Accent);
+            _counterText.Foreground = (total == 0) ? _pal.SubFg : Brushes.White;
+            _clearDoneBtn.Visibility = done > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (total == 0)
+            {
+                _todoListPanel.Children.Add(new TextBlock
+                {
+                    Text = "Nenhum lembrete por aqui.\nDigite acima e aperte Enter.",
+                    FontSize = 11.5,
+                    Foreground = _pal.SubFg,
+                    Opacity = 0.72,
+                    TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(8, 28, 8, 8)
+                });
+                return;
+            }
+
+            foreach (TodoItem item in _todos)
+            {
+                TodoItem current = item;
+
+                Border row = new Border
+                {
+                    Background = _pal.CardBg,
+                    BorderBrush = _pal.Divider,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 6, 6, 6),
+                    Margin = new Thickness(0, 0, 0, 5)
+                };
+
+                Grid g = new Grid();
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(22) });
+
+                // Circular checkbox
+                Border check = new Border
+                {
+                    Width = 16,
+                    Height = 16,
+                    CornerRadius = new CornerRadius(8),
+                    BorderThickness = new Thickness(1.4),
+                    BorderBrush = current.Done
+                        ? new SolidColorBrush(Color.FromRgb(34, 197, 94))
+                        : _pal.SubFg,
+                    Background = current.Done
+                        ? new SolidColorBrush(Color.FromRgb(34, 197, 94))
+                        : Brushes.Transparent,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Cursor = Cursors.Hand
+                };
+                if (current.Done)
+                {
+                    check.Child = new TextBlock
+                    {
+                        Text = "✓",
+                        FontSize = 10,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = Brushes.White,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, -1, 0, 0)
+                    };
+                }
+                check.MouseLeftButtonUp += delegate
+                {
+                    current.Done = !current.Done;
+                    TodoStore.Save(_todos);
+                    RebuildTodoList();
+                };
+                Grid.SetColumn(check, 0);
+                g.Children.Add(check);
+
+                // Text (click also toggles done)
+                TextBlock txt = new TextBlock
+                {
+                    Text = current.Text,
+                    FontSize = 12,
+                    Foreground = current.Done ? _pal.SubFg : _pal.Fg,
+                    Opacity = current.Done ? 0.65 : 1.0,
+                    TextWrapping = TextWrapping.Wrap,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = Cursors.Hand
+                };
+                if (current.Done)
+                {
+                    txt.TextDecorations = TextDecorations.Strikethrough;
+                }
+                txt.MouseLeftButtonUp += delegate
+                {
+                    current.Done = !current.Done;
+                    TodoStore.Save(_todos);
+                    RebuildTodoList();
+                };
+                Grid.SetColumn(txt, 1);
+                g.Children.Add(txt);
+
+                // Delete button
+                Border delBtn = new Border
+                {
+                    Width = 20,
+                    Height = 20,
+                    CornerRadius = new CornerRadius(5),
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    HorizontalAlignment = HorizontalAlignment.Right,
+                    Opacity = 0.55,
+                    ToolTip = "Remover",
+                    Child = new TextBlock
+                    {
+                        Text = "×",
+                        FontSize = 14,
+                        Foreground = _pal.SubFg,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(0, -2, 0, 0)
+                    }
+                };
+                delBtn.MouseEnter += delegate
+                {
+                    delBtn.Opacity = 1.0;
+                    delBtn.Background = new SolidColorBrush(Color.FromArgb(60, 239, 68, 68));
+                    ((TextBlock)delBtn.Child).Foreground = Brushes.White;
+                };
+                delBtn.MouseLeave += delegate
+                {
+                    delBtn.Opacity = 0.55;
+                    delBtn.Background = Brushes.Transparent;
+                    ((TextBlock)delBtn.Child).Foreground = _pal.SubFg;
+                };
+                delBtn.MouseLeftButtonUp += delegate
+                {
+                    _todos.Remove(current);
+                    TodoStore.Save(_todos);
+                    RebuildTodoList();
+                };
+                Grid.SetColumn(delBtn, 2);
+                g.Children.Add(delBtn);
+
+                row.Child = g;
+                _todoListPanel.Children.Add(row);
+            }
         }
 
         private UIElement BuildMonthGrid(DateTime now, Brush fg, Brush sub)
@@ -675,10 +1216,10 @@ namespace MyDock
                 DockPanel brightRow = new DockPanel();
                 Border sunIconWrap = new Border
                 {
-                    Padding = new Thickness(4),
+                    Padding = new Thickness(3),
                     Margin = new Thickness(0, 0, 8, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = VectorIcons.CreateSunIcon(_fgBrush)
+                    Child = VectorIcons.CreateSunLevelIcon(_fgBrush, curBrightness)
                 };
                 Slider brightSlider = new Slider
                 {
@@ -691,6 +1232,7 @@ namespace MyDock
                 {
                     int val = (int)Math.Round(e.NewValue);
                     brightPctText.Text = val + "%";
+                    sunIconWrap.Child = VectorIcons.CreateSunLevelIcon(_fgBrush, e.NewValue);
                     ThreadPool.QueueUserWorkItem(delegate { BrightnessService.SetBrightness(val); });
                 };
 
@@ -772,9 +1314,10 @@ namespace MyDock
             volStack.Children.Add(volHeader);
 
             DockPanel volRow = new DockPanel();
+            int lastVolTier = VectorIcons.GetVolumeTier(Math.Round(curVol * 100), curMute);
             _muteBtn = new Button
             {
-                Content = VectorIcons.CreateVolumeIcon(_fgBrush, curMute),
+                Content = VectorIcons.CreateVolumeLevelIcon(_fgBrush, Math.Round(curVol * 100), curMute),
                 Background = Brushes.Transparent,
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand,
@@ -794,7 +1337,9 @@ namespace MyDock
             {
                 bool nextMute = !AudioDeviceService.GetMute();
                 AudioDeviceService.SetMute(nextMute);
-                _muteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, nextMute);
+                _muteBtn.Content = VectorIcons.CreateVolumeLevelIcon(_fgBrush, _volSlider.Value, nextMute);
+                lastVolTier = VectorIcons.GetVolumeTier(_volSlider.Value, nextMute);
+                VectorIcons.PulseIconScale(_muteBtn);
                 _volPctText.Text = nextMute ? "Mudo" : (Math.Round(_volSlider.Value) + "%");
             };
 
@@ -802,7 +1347,13 @@ namespace MyDock
             {
                 AudioDeviceService.SetMute(false);
                 AudioDeviceService.SetVolume((float)(e.NewValue / 100.0));
-                _muteBtn.Content = VectorIcons.CreateVolumeIcon(_fgBrush, false);
+                int newTier = VectorIcons.GetVolumeTier(e.NewValue, false);
+                _muteBtn.Content = VectorIcons.CreateVolumeLevelIcon(_fgBrush, e.NewValue, false);
+                if (newTier != lastVolTier)
+                {
+                    lastVolTier = newTier;
+                    VectorIcons.PulseIconScale(_muteBtn);
+                }
                 _volPctText.Text = Math.Round(e.NewValue) + "%";
             };
 
@@ -2370,7 +2921,7 @@ namespace MyDock
             Content = shell;
 
             _refreshTimer = new System.Windows.Threading.DispatcherTimer();
-            _refreshTimer.Interval = TimeSpan.FromMilliseconds(1600);
+            _refreshTimer.Interval = TimeSpan.FromMilliseconds(1200);
             _refreshTimer.Tick += delegate { RefreshAsync(); };
 
             Loaded += delegate
@@ -2379,6 +2930,8 @@ namespace MyDock
                 Top = topY + 4;
                 Activate();
                 VectorIcons.AnimatePopupEntrance(shell);
+                int cpuNow = _getLatestCpu != null ? _getLatestCpu() : 0;
+                ApplySnapshot(HardwareMonitorService.GetCachedOrFastSnapshot(cpuNow));
                 RefreshAsync();
                 _refreshTimer.Start();
             };
@@ -2531,85 +3084,104 @@ namespace MyDock
             return card;
         }
 
+        private bool _isRefreshing = false;
+
         private void RefreshAsync()
         {
+            if (_isRefreshing) return;
+            _isRefreshing = true;
             int cpuNow = _getLatestCpu != null ? _getLatestCpu() : 0;
             ThreadPool.QueueUserWorkItem(delegate
             {
-                HardwareSnapshot snap = HardwareMonitorService.CaptureDetailedSnapshot(cpuNow);
+                HardwareSnapshot snap = null;
+                try
+                {
+                    snap = HardwareMonitorService.CaptureDetailedSnapshot(cpuNow);
+                }
+                finally
+                {
+                    _isRefreshing = false;
+                }
+                if (snap == null) return;
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (!IsLoaded) return;
-                    double maxBarW = 272.0;
-
-                    // CPU
-                    _cpuNameTxt.Text = snap.CpuName;
-                    _cpuStatTxt.Text = snap.CpuUsagePercent + "%";
-                    _cpuTempTxt.Text = snap.CpuTempCelsius > 0
-                        ? string.Format("Temperatura: {0:0}°C", snap.CpuTempCelsius)
-                        : "Temperatura: indisponível sem driver/admin";
-                    _cpuBarFill.Width = maxBarW * (snap.CpuUsagePercent / 100.0);
-
-                    // RAM
-                    _ramStatTxt.Text = snap.RamUsagePercent + "%";
-                    _ramDetailTxt.Text = string.Format("{0:0.0} GB em uso de {1:0.0} GB", snap.RamUsedGb, snap.RamTotalGb);
-                    _ramBarFill.Width = maxBarW * (snap.RamUsagePercent / 100.0);
-
-                    // GPU
-                    _gpuNameTxt.Text = snap.GpuName;
-                    _gpuStatTxt.Text = snap.GpuUsagePercent >= 0 ? (snap.GpuUsagePercent + "%") : "Ativa";
-                    _gpuTempTxt.Text = snap.GpuTempCelsius > 0
-                        ? string.Format("🌡 {0:0}°C", snap.GpuTempCelsius)
-                        : "Temp: N/D";
-                    _gpuVramTxt.Text = snap.GpuVramTotalGb > 0
-                        ? string.Format("VRAM: {0:0.1} / {1:0.1} GB", snap.GpuVramUsedGb, snap.GpuVramTotalGb)
-                        : "GPU integrada / sem leitura VRAM";
-                    _gpuBarFill.Width = snap.GpuUsagePercent >= 0 ? (maxBarW * (snap.GpuUsagePercent / 100.0)) : 0;
-
-                    // SSD / Drives
-                    _diskActTxt.Text = "Atividade: " + snap.DiskActivityPercent + "%";
-                    _drivesPanel.Children.Clear();
-                    foreach (DriveUsageInfo d in snap.Drives)
-                    {
-                        StackPanel ds = new StackPanel { Margin = new Thickness(0, 3, 0, 4) };
-                        DockPanel dr = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
-                        TextBlock freeTxt = new TextBlock
-                        {
-                            Text = string.Format("{0:0.0} / {1:0.0} GB ({2:0}%)", d.UsedGb, d.TotalGb, d.PercentUsed),
-                            FontSize = 11,
-                            Foreground = _subBrush
-                        };
-                        DockPanel.SetDock(freeTxt, Dock.Right);
-                        dr.Children.Add(freeTxt);
-                        dr.Children.Add(new TextBlock
-                        {
-                            Text = d.Name + " " + d.Label,
-                            FontSize = 11.5,
-                            Foreground = _fgBrush,
-                            TextTrimming = TextTrimming.CharacterEllipsis
-                        });
-                        ds.Children.Add(dr);
-
-                        Border track = new Border
-                        {
-                            Height = 5,
-                            CornerRadius = new CornerRadius(2.5),
-                            Background = _barBgBrush,
-                            ClipToBounds = true
-                        };
-                        Color dColor = d.PercentUsed > 85 ? Color.FromRgb(239, 68, 68) : Color.FromRgb(14, 165, 233);
-                        track.Child = new Border
-                        {
-                            HorizontalAlignment = HorizontalAlignment.Left,
-                            Width = maxBarW * (Math.Min(100.0, d.PercentUsed) / 100.0),
-                            CornerRadius = new CornerRadius(2.5),
-                            Background = new SolidColorBrush(dColor)
-                        };
-                        ds.Children.Add(track);
-                        _drivesPanel.Children.Add(ds);
-                    }
+                    ApplySnapshot(snap);
                 }));
             });
+        }
+
+        private void ApplySnapshot(HardwareSnapshot snap)
+        {
+            if (snap == null) return;
+            double maxBarW = 272.0;
+
+            // CPU
+            _cpuNameTxt.Text = snap.CpuName;
+            _cpuStatTxt.Text = snap.CpuUsagePercent + "%";
+            _cpuTempTxt.Text = snap.CpuTempCelsius > 0
+                ? string.Format("Temperatura: {0:0}°C", snap.CpuTempCelsius)
+                : "Temperatura: indisponível sem driver/admin";
+            _cpuBarFill.Width = maxBarW * (snap.CpuUsagePercent / 100.0);
+
+            // RAM
+            _ramStatTxt.Text = snap.RamUsagePercent + "%";
+            _ramDetailTxt.Text = string.Format("{0:0.0} GB em uso de {1:0.0} GB", snap.RamUsedGb, snap.RamTotalGb);
+            _ramBarFill.Width = maxBarW * (snap.RamUsagePercent / 100.0);
+
+            // GPU
+            _gpuNameTxt.Text = snap.GpuName;
+            _gpuStatTxt.Text = snap.GpuUsagePercent >= 0 ? (snap.GpuUsagePercent + "%") : "Ativa";
+            _gpuTempTxt.Text = snap.GpuTempCelsius > 0
+                ? string.Format("🌡 {0:0}°C", snap.GpuTempCelsius)
+                : "Temp: N/D";
+            _gpuVramTxt.Text = snap.GpuVramTotalGb > 0
+                ? string.Format("VRAM: {0:0.1} / {1:0.1} GB", snap.GpuVramUsedGb, snap.GpuVramTotalGb)
+                : "GPU integrada / sem leitura VRAM";
+            _gpuBarFill.Width = snap.GpuUsagePercent >= 0 ? (maxBarW * (snap.GpuUsagePercent / 100.0)) : 0;
+
+            // SSD / Drives
+            _diskActTxt.Text = "Atividade: " + snap.DiskActivityPercent + "%";
+            _drivesPanel.Children.Clear();
+            foreach (DriveUsageInfo d in snap.Drives)
+            {
+                StackPanel ds = new StackPanel { Margin = new Thickness(0, 3, 0, 4) };
+                DockPanel dr = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+                TextBlock freeTxt = new TextBlock
+                {
+                    Text = string.Format("{0:0.0} / {1:0.0} GB ({2:0}%)", d.UsedGb, d.TotalGb, d.PercentUsed),
+                    FontSize = 11,
+                    Foreground = _subBrush
+                };
+                DockPanel.SetDock(freeTxt, Dock.Right);
+                dr.Children.Add(freeTxt);
+                dr.Children.Add(new TextBlock
+                {
+                    Text = d.Name + " " + d.Label,
+                    FontSize = 11.5,
+                    Foreground = _fgBrush,
+                    TextTrimming = TextTrimming.CharacterEllipsis
+                });
+                ds.Children.Add(dr);
+
+                Border track = new Border
+                {
+                    Height = 5,
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = _barBgBrush,
+                    ClipToBounds = true
+                };
+                Color dColor = d.PercentUsed > 85 ? Color.FromRgb(239, 68, 68) : Color.FromRgb(14, 165, 233);
+                track.Child = new Border
+                {
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Width = maxBarW * (Math.Min(100.0, d.PercentUsed) / 100.0),
+                    CornerRadius = new CornerRadius(2.5),
+                    Background = new SolidColorBrush(dColor)
+                };
+                ds.Children.Add(track);
+                _drivesPanel.Children.Add(ds);
+            }
         }
     }
 
@@ -2622,6 +3194,8 @@ namespace MyDock
             public string LaunchPath { get; set; }
             public string PinPath { get; set; }
             public string Arguments { get; set; }
+            public string Keywords { get; set; }
+            public int CategoryPriority { get; set; } // 0 = app, 1 = system/settings, 2 = recent file
             public bool CanPin { get; set; }
             public Action Action { get; set; }
         }
@@ -2877,14 +3451,23 @@ namespace MyDock
                 {
                     foreach (InstalledAppInfo app in InstalledAppsService.GetInstalledApps(false))
                     {
+                        string launchPath = app.IsUwp && !string.IsNullOrEmpty(app.AppUserModelId)
+                            ? ("shell:AppsFolder\\" + app.AppUserModelId)
+                            : app.ShortcutPath;
+                        string iconPath = !string.IsNullOrEmpty(app.ShortcutPath)
+                            ? app.ShortcutPath
+                            : (!string.IsNullOrEmpty(app.TargetPath) ? app.TargetPath : "");
+
                         items.Add(new LauncherItem
                         {
                             Name = app.Name,
-                            IconPath = app.ShortcutPath,
-                            LaunchPath = app.ShortcutPath,
+                            IconPath = iconPath,
+                            LaunchPath = launchPath,
                             PinPath = app.TargetPath,
                             Arguments = app.Arguments,
-                            CanPin = !string.IsNullOrEmpty(app.TargetPath)
+                            Keywords = GetCommonAliases(app.Name),
+                            CategoryPriority = 0,
+                            CanPin = !app.IsUwp && !string.IsNullOrEmpty(app.TargetPath)
                         });
                     }
                     AddQuickActions(items);
@@ -2911,20 +3494,117 @@ namespace MyDock
             return false;
         }
 
+        private static string GetCommonAliases(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return "";
+            string n = NormalizeSearchText(name);
+            if (n.Contains("calculadora")) return "calc calculator";
+            if (n.Contains("prompt de comando")) return "cmd terminal console prompt";
+            if (n.Contains("explorador de arquivos")) return "explorer file explorer arquivos pastas";
+            if (n.Contains("gerenciador de tarefas")) return "taskmgr task manager processos";
+            if (n.Contains("painel de controle")) return "control panel";
+            if (n.Contains("bloco de notas")) return "notepad notas";
+            if (n.Contains("configuracoes")) return "settings config";
+            if (n.Contains("visual studio code")) return "vscode vs code";
+            if (n.Contains("executar")) return "run";
+            if (n.Contains("terminal")) return "wt powershell cmd";
+            return "";
+        }
+
+        private static string NormalizeSearchText(string input)
+        {
+            if (string.IsNullOrEmpty(input)) return "";
+            string formD = input.Normalize(System.Text.NormalizationForm.FormD);
+            System.Text.StringBuilder sb = new System.Text.StringBuilder(formD.Length);
+            foreach (char ch in formD)
+            {
+                System.Globalization.UnicodeCategory uc = CharUnicodeInfo.GetUnicodeCategory(ch);
+                if (uc != System.Globalization.UnicodeCategory.NonSpacingMark)
+                {
+                    sb.Append(char.ToLowerInvariant(ch));
+                }
+            }
+            return sb.ToString().Normalize(System.Text.NormalizationForm.FormC);
+        }
+
+        private static int ComputeSearchScore(LauncherItem item, string rawQuery, string normQuery, string[] tokens)
+        {
+            if (string.IsNullOrEmpty(normQuery)) return 100 - (item.CategoryPriority * 10);
+
+            string normName = NormalizeSearchText(item.Name);
+            string normKeywords = NormalizeSearchText(item.Keywords ?? "");
+
+            // 1. Exact match
+            if (normName == normQuery) return 1000 - item.CategoryPriority;
+
+            // 2. Prefix match (e.g., "power" -> "PowerShell" before "Windows PowerShell")
+            if (normName.StartsWith(normQuery)) return 800 - item.CategoryPriority;
+
+            // 3. Word-start match (e.g., "edge" -> "Microsoft Edge", "code" -> "Visual Studio Code")
+            string[] words = normName.Split(new char[] { ' ', '-', '_', '.', '(', ')', ':' }, StringSplitOptions.RemoveEmptyEntries);
+            foreach (string w in words)
+            {
+                if (w.StartsWith(normQuery)) return 650 - item.CategoryPriority;
+            }
+
+            // 4. Keyword / alias match (e.g., "cmd" -> "Prompt de Comando", "calc" -> "Calculadora")
+            if (!string.IsNullOrEmpty(normKeywords))
+            {
+                string[] kwWords = normKeywords.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (string kw in kwWords)
+                {
+                    if (kw == normQuery) return 620 - item.CategoryPriority;
+                    if (kw.StartsWith(normQuery)) return 520 - item.CategoryPriority;
+                }
+            }
+
+            // 5. Substring match on full name
+            if (normName.Contains(normQuery)) return 420 - item.CategoryPriority;
+
+            // 6. Multi-token match (all words typed appear somewhere in name or keywords)
+            if (tokens.Length > 1)
+            {
+                string combined = normName + " " + normKeywords;
+                bool allFound = true;
+                foreach (string t in tokens)
+                {
+                    if (!combined.Contains(t))
+                    {
+                        allFound = false;
+                        break;
+                    }
+                }
+                if (allFound) return 320 - item.CategoryPriority;
+            }
+
+            return 0;
+        }
+
         private void AddQuickActions(List<LauncherItem> items)
         {
             string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
             string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            string controlExe = Path.Combine(sys, "control.exe");
 
-            if (!HasItem(items, "Configurações do Windows"))
-                items.Add(new LauncherItem { Name = "Configurações do Windows", IconPath = Path.Combine(sys, "control.exe"), LaunchPath = "ms-settings:" });
+            if (!HasItem(items, "Configurações do Windows") && !HasItem(items, "Configurações"))
+                items.Add(new LauncherItem { Name = "Configurações", IconPath = controlExe, LaunchPath = "ms-settings:", Keywords = "settings configuracoes config", CategoryPriority = 1 });
             if (!HasItem(items, "Gerenciador de Tarefas"))
-                items.Add(new LauncherItem { Name = "Gerenciador de Tarefas", IconPath = Path.Combine(sys, "taskmgr.exe"), LaunchPath = "taskmgr.exe" });
+                items.Add(new LauncherItem { Name = "Gerenciador de Tarefas", IconPath = Path.Combine(sys, "taskmgr.exe"), LaunchPath = "taskmgr.exe", Keywords = "taskmgr task manager processos", CategoryPriority = 1 });
             if (!HasItem(items, "Explorador de Arquivos"))
             {
                 string explorer = Path.Combine(win, "explorer.exe");
-                items.Add(new LauncherItem { Name = "Explorador de Arquivos", IconPath = explorer, LaunchPath = explorer, PinPath = explorer, CanPin = true });
+                items.Add(new LauncherItem { Name = "Explorador de Arquivos", IconPath = explorer, LaunchPath = explorer, PinPath = explorer, Keywords = "explorer file explorer arquivos pastas", CategoryPriority = 1, CanPin = true });
             }
+
+            // Common Windows Settings pages (mirrors Windows Start Menu search)
+            items.Add(new LauncherItem { Name = "Som", IconPath = controlExe, LaunchPath = "ms-settings:sound", Keywords = "audio volume microfone fone alto falante", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Wi-Fi", IconPath = controlExe, LaunchPath = "ms-settings:network-wifi", Keywords = "internet rede sem fio wireless", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Bluetooth", IconPath = controlExe, LaunchPath = "ms-settings:bluetooth", Keywords = "dispositivos fone parear", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Tela", IconPath = controlExe, LaunchPath = "ms-settings:display", Keywords = "display monitor brilho resolucao escala", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Energia e bateria", IconPath = controlExe, LaunchPath = "ms-settings:powersleep", Keywords = "bateria suspender desligar plano", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Windows Update", IconPath = controlExe, LaunchPath = "ms-settings:windowsupdate", Keywords = "atualizacao atualizacoes update", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Armazenamento", IconPath = controlExe, LaunchPath = "ms-settings:storagesense", Keywords = "disco ssd hd espaco limpeza", CategoryPriority = 1 });
+            items.Add(new LauncherItem { Name = "Aplicativos instalados", IconPath = controlExe, LaunchPath = "ms-settings:appsfeatures", Keywords = "desinstalar programas apps", CategoryPriority = 1 });
         }
 
         private void AddRecentFiles(List<LauncherItem> items)
@@ -2949,6 +3629,7 @@ namespace MyDock
                         IconPath = lnk,
                         LaunchPath = lnk,
                         PinPath = lnk,
+                        CategoryPriority = 2,
                         CanPin = true
                     });
                 }
@@ -3008,11 +3689,43 @@ namespace MyDock
                 matched++;
             }
 
+            string normQuery = NormalizeSearchText(q);
+            string[] tokens = normQuery.Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+
+            List<KeyValuePair<int, LauncherItem>> scored = new List<KeyValuePair<int, LauncherItem>>();
             foreach (LauncherItem item in _items)
             {
-                if (!string.IsNullOrEmpty(q) && item.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0)
-                    continue;
+                if (string.IsNullOrEmpty(normQuery))
+                {
+                    // When search box is empty, show apps first (just like Start Menu "All apps")
+                    if (item.CategoryPriority == 2) continue;
+                    scored.Add(new KeyValuePair<int, LauncherItem>(100 - (item.CategoryPriority * 10), item));
+                }
+                else
+                {
+                    int score = ComputeSearchScore(item, q, normQuery, tokens);
+                    if (score > 0)
+                    {
+                        scored.Add(new KeyValuePair<int, LauncherItem>(score, item));
+                    }
+                }
+            }
 
+            if (!string.IsNullOrEmpty(normQuery))
+            {
+                scored.Sort(delegate(KeyValuePair<int, LauncherItem> a, KeyValuePair<int, LauncherItem> b)
+                {
+                    int cmp = b.Key.CompareTo(a.Key);
+                    if (cmp != 0) return cmp;
+                    int lenCmp = a.Value.Name.Length.CompareTo(b.Value.Name.Length);
+                    if (lenCmp != 0) return lenCmp;
+                    return string.Compare(a.Value.Name, b.Value.Name, StringComparison.OrdinalIgnoreCase);
+                });
+            }
+
+            foreach (KeyValuePair<int, LauncherItem> kvp in scored)
+            {
+                LauncherItem item = kvp.Value;
                 matched++;
                 if (_firstMatch == null) _firstMatch = item;
                 if (shown >= _maxShown) continue;
@@ -3184,7 +3897,14 @@ namespace MyDock
             SafeClose();
             try
             {
-                Process.Start(new ProcessStartInfo(app.LaunchPath) { UseShellExecute = true });
+                if (app.LaunchPath.StartsWith("shell:AppsFolder\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    Process.Start(new ProcessStartInfo("explorer.exe", app.LaunchPath) { UseShellExecute = true });
+                }
+                else
+                {
+                    Process.Start(new ProcessStartInfo(app.LaunchPath) { UseShellExecute = true });
+                }
             }
             catch { }
         }

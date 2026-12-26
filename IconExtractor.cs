@@ -14,6 +14,8 @@ namespace MyDock
     {
         private static readonly Dictionary<string, ImageSource> _cache =
             new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+        private static ImageSource _recycleBinEmptyIcon = null;
+        private static ImageSource _recycleBinFullIcon = null;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct SHFILEINFO
@@ -33,6 +35,27 @@ namespace MyDock
         private const uint SHGFI_USEFILEATTRIBUTES = 0x000000010;
         private const int SHIL_EXTRALARGE = 0x2;
         private const int SHIL_JUMBO = 0x4;
+
+        private const int SIID_RECYCLER = 31;
+        private const int SIID_RECYCLERFULL = 32;
+        private const uint SHGSI_ICON = 0x000000100;
+        private const uint SHGSI_LARGEICON = 0x000000000;
+        private const uint SHGSI_SYSICONINDEX = 0x000004000;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct SHSTOCKICONINFO
+        {
+            public uint cbSize;
+            public IntPtr hIcon;
+            public int iSysImageIndex;
+            public int iIcon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string szPath;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        private static extern int SHGetStockIconInfo(
+            int siid, uint uFlags, ref SHSTOCKICONINFO psii);
 
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SHGetFileInfo(
@@ -54,6 +77,71 @@ namespace MyDock
             int Draw(IntPtr pimldp);
             int Remove(int i);
             int GetIcon(int i, int flags, out IntPtr picon);
+        }
+
+        public static ImageSource GetRecycleBinIcon(bool isFull)
+        {
+            if (isFull && _recycleBinFullIcon != null) return _recycleBinFullIcon;
+            if (!isFull && _recycleBinEmptyIcon != null) return _recycleBinEmptyIcon;
+
+            int siid = isFull ? SIID_RECYCLERFULL : SIID_RECYCLER;
+            ImageSource result = TryGetStockIconJumbo(siid, SHIL_JUMBO);
+            if (result != null && IsIconSmallInJumboCanvas(result))
+            {
+                result = null;
+            }
+            if (result == null)
+            {
+                result = TryGetStockIconJumbo(siid, SHIL_EXTRALARGE);
+            }
+            if (result == null)
+            {
+                try
+                {
+                    SHSTOCKICONINFO sii = new SHSTOCKICONINFO();
+                    sii.cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO));
+                    int hr = SHGetStockIconInfo(siid, SHGSI_ICON | SHGSI_LARGEICON, ref sii);
+                    if (hr == 0 && sii.hIcon != IntPtr.Zero)
+                    {
+                        try { result = ToImageSource(sii.hIcon); }
+                        finally { Win32Interop.DestroyIcon(sii.hIcon); }
+                    }
+                }
+                catch { }
+            }
+
+            if (result != null)
+            {
+                if (isFull) _recycleBinFullIcon = result;
+                else _recycleBinEmptyIcon = result;
+            }
+            return result;
+        }
+
+        private static ImageSource TryGetStockIconJumbo(int siid, int shilSize)
+        {
+            try
+            {
+                SHSTOCKICONINFO sii = new SHSTOCKICONINFO();
+                sii.cbSize = (uint)Marshal.SizeOf(typeof(SHSTOCKICONINFO));
+                int hr = SHGetStockIconInfo(siid, SHGSI_SYSICONINDEX, ref sii);
+                if (hr != 0) return null;
+
+                Guid iidImageList = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950");
+                IImageList iml;
+                hr = SHGetImageList(shilSize, ref iidImageList, out iml);
+                if (hr != 0 || iml == null) return null;
+
+                IntPtr hIcon;
+                hr = iml.GetIcon(sii.iSysImageIndex, 1 /* ILD_TRANSPARENT */, out hIcon);
+                if (hr == 0 && hIcon != IntPtr.Zero)
+                {
+                    try { return ToImageSource(hIcon); }
+                    finally { Win32Interop.DestroyIcon(hIcon); }
+                }
+            }
+            catch { }
+            return null;
         }
 
         public static ImageSource GetIconForPath(string path, IntPtr fallbackHwnd)

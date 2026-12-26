@@ -293,6 +293,12 @@ namespace MyDock
                 _config.Save();
                 _dock.RefreshDockItems(true);
             });
+            AddToggleSwitch(dockCard, "Mostrar Lixeira na Dock", "Exibe a Lixeira no canto direito com ícone dinâmico (cheia ou vazia)", _config.ShowRecycleBin, delegate(bool v)
+            {
+                _config.ShowRecycleBin = v;
+                _config.Save();
+                _dock.RefreshDockItems(true);
+            });
             AddToggleSwitch(dockCard, "Auto-ocultar Dock", "Esconde sempre e revela ao encostar o mouse na borda inferior", _config.AutoHide, delegate(bool v)
             {
                 _config.AutoHide = v;
@@ -301,6 +307,11 @@ namespace MyDock
             AddToggleSwitch(dockCard, "IntelliHide (Auto-Hide inteligente)", "Mantém a Dock visível e esconde só quando uma janela encosta nela", _config.IntelliHide, delegate(bool v)
             {
                 _config.IntelliHide = v;
+                _config.Save();
+            });
+            AddSlider(dockCard, "Tempo para ocultar novamente", 0.0, 5.0, _config.AutoHideDelaySeconds, "s", false, delegate(double v)
+            {
+                _config.AutoHideDelaySeconds = Math.Round(v, 1);
                 _config.Save();
             });
 
@@ -767,6 +778,7 @@ namespace MyDock
         {
             if (isPercentRatio) return Math.Round(val * 100) + "%";
             if (suffix == "x") return string.Format("{0:0.00}x", val);
+            if (suffix == "s") return string.Format("{0:0.0}s", val);
             return string.Format("{0:0}{1}", Math.Round(val), suffix);
         }
 
