@@ -609,6 +609,10 @@ namespace MyDock
                 if (targetThread != 0 && targetThread != curThread && targetThread != fgThread)
                     attachedTarget = AttachThreadInput(curThread, targetThread, true);
 
+                if (!IsWindowVisible(hWnd))
+                {
+                    ShowWindow(hWnd, SW_SHOW);
+                }
                 if (IsIconic(hWnd))
                 {
                     ShowWindow(hWnd, SW_RESTORE);
@@ -624,6 +628,197 @@ namespace MyDock
                 if (attachedTarget) AttachThreadInput(curThread, targetThread, false);
                 if (attachedFg) AttachThreadInput(curThread, fgThread, false);
             }
+        }
+
+        private const int WS_CAPTION = 0x00C00000;
+        private const int WS_SYSMENU = 0x00080000;
+        private const int WS_THICKFRAME = 0x00040000;
+        private const int WS_MINIMIZEBOX = 0x00020000;
+        private const int WS_MAXIMIZEBOX = 0x00010000;
+
+        public static bool IsRealAppWindow(IntPtr hWnd, bool allowHidden)
+        {
+            if (hWnd == IntPtr.Zero) return false;
+            bool visible = IsWindowVisible(hWnd);
+            if (!visible && !allowHidden) return false;
+            if (visible && IsWindowCloaked(hWnd)) return false;
+
+            int style = GetWindowLong(hWnd, GWL_STYLE);
+            int ex = GetWindowLong(hWnd, GWL_EXSTYLE);
+
+            if ((ex & WS_EX_TOOLWINDOW) != 0) return false;
+            if ((ex & WS_EX_NOACTIVATE) != 0 && (ex & WS_EX_APPWINDOW) == 0) return false;
+            if (GetWindow(hWnd, 4 /* GW_OWNER */) != IntPtr.Zero && (ex & WS_EX_APPWINDOW) == 0)
+                return false;
+
+            string title = GetWindowTitle(hWnd);
+            if (string.IsNullOrEmpty(title) ||
+                title == "Hidden Window" ||
+                title == "ActiveMovie Window" ||
+                title == "Default IME" ||
+                title == "MSCTFIME UI" ||
+                title == "UxdService" ||
+                title == "NvSvc" ||
+                title == "CallBackWindowThread" ||
+                title.StartsWith("{"))
+            {
+                return false;
+            }
+
+            StringBuilder csb = new StringBuilder(256);
+            GetClassName(hWnd, csb, csb.Capacity);
+            string cls = csb.ToString();
+            if (cls == "Winit Thread Event Target" ||
+                cls == "FilterGraphWindow" ||
+                cls == "Nucleus Auth Window" ||
+                cls == "OperationStatusWindow" ||
+                cls == "MS_WebcheckMonitor" ||
+                cls == "MSCTFIME UI" ||
+                cls == "IME" ||
+                cls == "UxdService" ||
+                cls == "NVSVC64.DLL" ||
+                cls == "CallBackWindowThread" ||
+                cls == "ACERHARDWARESERVICE" ||
+                cls == "CrossDeviceResumeWindowClass" ||
+                cls == "Windows.UI.Core.CoreWindow" ||
+                cls == "ApplicationFrameWindow" ||
+                cls == "Progman" ||
+                cls == "WorkerW" ||
+                cls == "Shell_TrayWnd" ||
+                cls == "Shell_SecondaryTrayWnd" ||
+                cls.StartsWith("{"))
+            {
+                return false;
+            }
+
+            bool hasAppEx = (ex & WS_EX_APPWINDOW) != 0;
+            bool hasInteractiveFrame = (style & WS_CAPTION) == WS_CAPTION &&
+                                       (style & WS_SYSMENU) != 0 &&
+                                       (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME)) != 0;
+            bool isKnownUiFramework = cls == "Chrome_WidgetWin_1" ||
+                                      cls == "SDL_app" ||
+                                      cls == "Window Class" ||
+                                      cls.StartsWith("Qt5QWindow") ||
+                                      cls.StartsWith("Qt6QWindow");
+
+            if (!hasAppEx && !hasInteractiveFrame && !isKnownUiFramework)
+                return false;
+
+            if (!IsIconic(hWnd))
+            {
+                RECT r;
+                if (GetWindowRect(hWnd, out r))
+                {
+                    int w = r.Right - r.Left;
+                    int h = r.Bottom - r.Top;
+                    if (w < 160 || h < 100) return false;
+                }
+            }
+
+            return true;
+        }
+
+        public static IntPtr FindBestAppWindowForPid(uint targetPid, bool includeHidden)
+        {
+            if (targetPid == 0) return IntPtr.Zero;
+            IntPtr visibleMatch = IntPtr.Zero;
+            IntPtr hiddenMatch = IntPtr.Zero;
+
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid != targetPid) return true;
+
+                if (IsWindowVisible(hWnd))
+                {
+                    if (visibleMatch == IntPtr.Zero && IsRealAppWindow(hWnd, false))
+                    {
+                        visibleMatch = hWnd;
+                        return false; // found best visible window
+                    }
+                }
+                else if (includeHidden && hiddenMatch == IntPtr.Zero && IsRealAppWindow(hWnd, true))
+                {
+                    hiddenMatch = hWnd;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return visibleMatch != IntPtr.Zero ? visibleMatch : hiddenMatch;
+        }
+
+        public static IntPtr FindHiddenTrayWindowByPath(string executablePath, string arguments)
+        {
+            if (string.IsNullOrEmpty(executablePath)) return IntPtr.Zero;
+
+            string fileName = System.IO.Path.GetFileName(executablePath);
+            if (string.IsNullOrEmpty(fileName)) return IntPtr.Zero;
+
+            // Multi-window apps like Explorer or browsers should open a new window normally when none are visible
+            if (string.Equals(fileName, "explorer.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "MyDock.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "chrome.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "msedge.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "brave.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "firefox.exe", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(fileName, "opera.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                return IntPtr.Zero;
+            }
+
+            string targetExeName = fileName;
+            if (!string.IsNullOrEmpty(arguments))
+            {
+                int idx = arguments.IndexOf("--processStart", StringComparison.OrdinalIgnoreCase);
+                if (idx >= 0)
+                {
+                    string rest = arguments.Substring(idx + 14).TrimStart(' ', '=', '\t', '"');
+                    int end = rest.IndexOfAny(new char[] { ' ', '"' });
+                    string extracted = end > 0 ? rest.Substring(0, end) : rest;
+                    if (!string.IsNullOrEmpty(extracted))
+                        targetExeName = System.IO.Path.GetFileName(extracted);
+                }
+            }
+
+            string targetDir = "";
+            try { targetDir = System.IO.Path.GetDirectoryName(executablePath) ?? ""; } catch { }
+            string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            bool allowSameFolderHelper = !string.IsNullOrEmpty(targetDir) &&
+                                         !targetDir.StartsWith(winDir, StringComparison.OrdinalIgnoreCase);
+
+            uint ownPid = (uint)Process.GetCurrentProcess().Id;
+            IntPtr exactMatch = IntPtr.Zero;
+            IntPtr folderMatch = IntPtr.Zero;
+
+            EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                if (!IsRealAppWindow(hWnd, true)) return true;
+
+                uint pid;
+                GetWindowThreadProcessId(hWnd, out pid);
+                if (pid == 0 || pid == ownPid) return true;
+
+                string procPath = GetProcessPath(pid);
+                if (string.IsNullOrEmpty(procPath)) return true;
+
+                string procFile = System.IO.Path.GetFileName(procPath);
+                if (string.Equals(procPath, executablePath, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(procFile, targetExeName, StringComparison.OrdinalIgnoreCase))
+                {
+                    exactMatch = hWnd;
+                    return false;
+                }
+
+                if (allowSameFolderHelper && folderMatch == IntPtr.Zero &&
+                    procPath.StartsWith(targetDir + "\\", StringComparison.OrdinalIgnoreCase))
+                {
+                    folderMatch = hWnd;
+                }
+                return true;
+            }, IntPtr.Zero);
+
+            return exactMatch != IntPtr.Zero ? exactMatch : folderMatch;
         }
 
         public static void FocusOrToggleWindow(IntPtr hWnd)

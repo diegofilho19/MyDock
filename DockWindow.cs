@@ -377,6 +377,7 @@ namespace MyDock
             RefreshDockItems(true);
             _refreshTimer.Start();
             CompositionTarget.Rendering += OnRenderFrame;
+            InstalledAppsService.WarmUpAsync();
         }
 
         private void OnWindowClosed(object sender, EventArgs e)
@@ -393,6 +394,11 @@ namespace MyDock
             {
                 _messageSource.RemoveHook(LauncherHotkeyHook);
                 _messageSource = null;
+            }
+            if (_launcherPopup != null)
+            {
+                try { _launcherPopup.ForceClose(); } catch { }
+                _launcherPopup = null;
             }
             if (_previewPopup != null)
             {
@@ -541,7 +547,6 @@ namespace MyDock
             if (_launcherPopup != null && _launcherPopup.IsVisible)
             {
                 _launcherPopup.SafeClose();
-                _launcherPopup = null;
                 return;
             }
             OpenLauncher();
@@ -549,25 +554,34 @@ namespace MyDock
 
         public void OpenLauncher()
         {
-            if (_launcherPopup != null && _launcherPopup.IsLoaded)
-            {
-                _launcherPopup.SafeClose();
-                _launcherPopup = null;
-            }
-
-            System.Windows.Forms.Screen screen = Win32Interop.GetTargetScreen(_config.DockMonitor);
+            string targetMonitor = _config.ShowTopBar ? _config.TopBarMonitor : _config.DockMonitor;
+            System.Windows.Forms.Screen screen = Win32Interop.GetTargetScreen(targetMonitor);
             double dpiX, dpiY;
             GetDpiScale(out dpiX, out dpiY);
 
             double areaLeft = screen.WorkingArea.Left / dpiX;
             double areaTop = screen.WorkingArea.Top / dpiY;
-            double areaW = screen.WorkingArea.Width / dpiX;
-            double areaH = screen.WorkingArea.Height / dpiY;
 
-            double popupW = 464.0;
-            double popupH = 476.0;
-            double left = areaLeft + Math.Max(8.0, (areaW - popupW) / 2.0);
-            double top = areaTop + Math.Max(8.0, (areaH - popupH) / 2.0);
+            double left = areaLeft;
+            double top = areaTop;
+            if (_config.ShowTopBar && _topBar != null && _topBar.IsVisible)
+            {
+                double topBarBottom = _topBar.Top + _topBar.Height;
+                if (topBarBottom >= 0 && topBarBottom < areaTop + 80.0)
+                    top = topBarBottom;
+            }
+
+            if (_launcherPopup != null && !string.Equals(_launcherPopup.ThemeKey, _config.Theme, StringComparison.OrdinalIgnoreCase))
+            {
+                _launcherPopup.ForceClose();
+                _launcherPopup = null;
+            }
+
+            if (_launcherPopup != null)
+            {
+                _launcherPopup.ShowAt(left, top);
+                return;
+            }
 
             _launcherPopup = new AppLauncherPopupWindow(_config, this, left, top);
             _launcherPopup.Closed += delegate { _launcherPopup = null; };
@@ -930,12 +944,31 @@ namespace MyDock
             if (string.IsNullOrEmpty(entry.ExecutablePath))
                 return;
 
+            // Single-instance tray apps (e.g. Rustify, Discord, NitroSense): if already running hidden in the tray,
+            // wake and focus their hidden main window instead of spawning a second instance that exits silently.
+            if (!forceNewInstance)
+            {
+                IntPtr hiddenTrayHwnd = Win32Interop.FindHiddenTrayWindowByPath(entry.ExecutablePath, entry.Arguments);
+                if (hiddenTrayHwnd != IntPtr.Zero)
+                {
+                    Win32Interop.ForceForegroundWindow(hiddenTrayHwnd);
+                    Dispatcher.BeginInvoke(new Action(delegate { RefreshDockItems(true); }), DispatcherPriority.Background);
+                    return;
+                }
+            }
+
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
                 psi.FileName = entry.ExecutablePath;
                 if (!string.IsNullOrEmpty(entry.Arguments))
                     psi.Arguments = entry.Arguments;
+                if (File.Exists(entry.ExecutablePath))
+                {
+                    string workDir = System.IO.Path.GetDirectoryName(entry.ExecutablePath);
+                    if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
+                        psi.WorkingDirectory = workDir;
+                }
                 psi.UseShellExecute = true;
                 Process.Start(psi);
             }

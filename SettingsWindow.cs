@@ -367,7 +367,7 @@ namespace MyDock
                 _config.Save();
                 _dock.ApplyConfig();
             });
-            AddToggleSwitch(sysCard, "Abrir Launchpad com a tecla Windows", "Toque a tecla Win para abrir centralizado (atalhos Win+E, Win+D etc. continuam funcionando)", _config.LauncherOnWinKey, delegate(bool v)
+            AddToggleSwitch(sysCard, "Abrir Launchpad com a tecla Windows", "Toque a tecla Win para abrir o Launchpad (atalhos Win+E, Win+D etc. continuam funcionando)", _config.LauncherOnWinKey, delegate(bool v)
             {
                 _config.LauncherOnWinKey = v;
                 _config.Save();

@@ -380,9 +380,23 @@ namespace MyDock
             return CreatePathIcon("M3,9 H7 L12,5 V19 L7,15 H3 Z M16,8.5 C17.8,10.3 17.8,13.7 16,15.5 M18.8,6 C21.8,9.2 21.8,14.8 18.8,18", 15, brush, true);
         }
 
+        public static UIElement CreateLeafIcon(Brush brush)
+        {
+            return CreatePathIcon("M6,18 C5,11 10,5 20,4 C19,14 13,19 6,18 Z M4,20 C7,17 11,13 15,9", 14, brush, true);
+        }
+
         public static UIElement CreateBatteryIcon(Brush brush, int percent, bool charging)
         {
+            return CreateBatteryIcon(brush, percent, charging, false);
+        }
+
+        public static UIElement CreateBatteryIcon(Brush brush, int percent, bool charging, bool batterySaver)
+        {
             Grid g = new Grid { Width = 22, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+
+            Brush frameBrush = batterySaver
+                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+                : brush;
 
             Border body = new Border
             {
@@ -390,15 +404,17 @@ namespace MyDock
                 Height = 11,
                 HorizontalAlignment = HorizontalAlignment.Left,
                 CornerRadius = new CornerRadius(2.5),
-                BorderBrush = brush,
+                BorderBrush = frameBrush,
                 BorderThickness = new Thickness(1.3),
                 Padding = new Thickness(1.2)
             };
 
             double fillRatio = Math.Max(0.08, Math.Min(1.0, percent / 100.0));
-            Brush fillBrush = charging
-                ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
-                : (percent <= 20 ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : brush);
+            Brush fillBrush = batterySaver
+                ? new SolidColorBrush(Color.FromRgb(251, 191, 36))
+                : (charging
+                    ? new SolidColorBrush(Color.FromRgb(74, 222, 128))
+                    : (percent <= 20 ? new SolidColorBrush(Color.FromRgb(248, 113, 113)) : brush));
 
             Border fill = new Border
             {
@@ -415,7 +431,7 @@ namespace MyDock
                 Height = 5,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 CornerRadius = new CornerRadius(0, 1, 1, 0),
-                Background = brush
+                Background = frameBrush
             };
 
             g.Children.Add(body);
@@ -1475,31 +1491,184 @@ namespace MyDock
             mediaCard.Child = mediaLayout;
             root.Children.Add(mediaCard);
 
-            // 4. ROW: Battery (if laptop)
+            // 4. ROW: Battery + Battery Saver (Economia de Bateria / Energia)
             System.Windows.Forms.PowerStatus power = System.Windows.Forms.SystemInformation.PowerStatus;
             bool hasBattery = (power.BatteryChargeStatus & System.Windows.Forms.BatteryChargeStatus.NoSystemBattery) == 0;
+            bool ecoState = BatterySaverService.IsEnabled();
+
+            Border batCard = new Border
+            {
+                Background = _cardBrush,
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+
+            DockPanel batRow = new DockPanel();
+
+            // Right side: interactive Battery Saver ("Economia") toggle pill
+            ContentControl ecoLeafHost = new ContentControl
+            {
+                Width = 15,
+                Height = 15,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            TextBlock ecoBtnText = new TextBlock
+            {
+                Text = "Economia",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            StackPanel ecoBtnInner = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ecoBtnInner.Children.Add(ecoLeafHost);
+            ecoBtnInner.Children.Add(ecoBtnText);
+
+            Border ecoBtn = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(8, 0, 0, 0),
+                BorderThickness = new Thickness(1),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "Ativar ou desativar o modo Economia de Bateria",
+                Child = ecoBtnInner
+            };
+            DockPanel.SetDock(ecoBtn, Dock.Right);
+            batRow.Children.Add(ecoBtn);
+
+            // Left side: Battery icon + percentage + status (click opens Windows Power & Battery settings)
+            Border batLeftHit = new Border
+            {
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand,
+                ToolTip = "Abrir configurações de Energia e Bateria do Windows"
+            };
+            DockPanel batInfo = new DockPanel();
+            ContentControl batIconHost = new ContentControl
+            {
+                Margin = new Thickness(0, 0, 10, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(batIconHost, Dock.Left);
+            batInfo.Children.Add(batIconHost);
+
+            int batPct = hasBattery ? (int)Math.Round(power.BatteryLifePercent * 100) : 100;
+            bool batCharging = hasBattery && (power.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online);
+            string baseBatStatus;
             if (hasBattery)
             {
-                int pct = (int)Math.Round(power.BatteryLifePercent * 100);
-                bool charging = power.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-                string statusStr = charging ? "Conectado (carregando)" : "Na bateria";
-                if (!charging && power.BatteryLifeRemaining > 0)
+                baseBatStatus = batCharging ? "Conectado (carregando)" : "Na bateria";
+                if (!batCharging && power.BatteryLifeRemaining > 0)
                 {
                     TimeSpan ts = TimeSpan.FromSeconds(power.BatteryLifeRemaining);
-                    statusStr = string.Format("{0}h {1}min restantes", (int)ts.TotalHours, ts.Minutes);
+                    baseBatStatus = string.Format("{0}h {1}min restantes", (int)ts.TotalHours, ts.Minutes);
                 }
-
-                TextBlock batSubUnused;
-                Border batCard = CreateActionTile(
-                    VectorIcons.CreateBatteryIcon(_fgBrush, pct, charging),
-                    "Bateria — " + pct + "%",
-                    statusStr,
-                    _cardBrush, _fgBrush, _subBrush,
-                    out batSubUnused,
-                    delegate { OpenUri("ms-settings:powersleep"); Close(); });
-                batCard.Margin = new Thickness(0, 0, 0, 10);
-                root.Children.Add(batCard);
             }
+            else
+            {
+                baseBatStatus = "Modo de eficiência energética do sistema";
+            }
+
+            StackPanel batTexts = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            TextBlock batTitleTxt = new TextBlock
+            {
+                Text = hasBattery ? ("Bateria — " + batPct + "%") : "Economia de Energia",
+                FontSize = 12.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = _fgBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            TextBlock batSubTxt = new TextBlock
+            {
+                FontSize = 11,
+                Foreground = _subBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            batTexts.Children.Add(batTitleTxt);
+            batTexts.Children.Add(batSubTxt);
+            batInfo.Children.Add(batTexts);
+            batLeftHit.Child = batInfo;
+            batLeftHit.MouseLeftButtonUp += delegate { SafeClose(); OpenUri("ms-settings:powersleep"); };
+            batRow.Children.Add(batLeftHit);
+
+            Brush ecoActiveBg = new SolidColorBrush(Color.FromRgb(217, 119, 6));
+            Brush ecoActiveHoverBg = new SolidColorBrush(Color.FromRgb(245, 158, 11));
+            Brush ecoActiveBorder = new SolidColorBrush(Color.FromArgb(190, 251, 191, 36));
+            Brush ecoOffBg = new SolidColorBrush(pal.IsLight ? Color.FromArgb(22, 0, 0, 0) : Color.FromArgb(28, 255, 255, 255));
+            Brush ecoOffHoverBg = _hoverBrush;
+            Brush ecoOffBorder = new SolidColorBrush(pal.IsLight ? Color.FromArgb(40, 0, 0, 0) : Color.FromArgb(45, 255, 255, 255));
+            Brush ecoAmberText = new SolidColorBrush(pal.IsLight ? Color.FromRgb(180, 83, 9) : Color.FromRgb(251, 191, 36));
+
+            Action refreshEcoVisual = delegate
+            {
+                Brush leafBrush = ecoState ? Brushes.White : _fgBrush;
+                ecoLeafHost.Content = VectorIcons.CreateLeafIcon(leafBrush);
+                ecoBtnText.Foreground = ecoState ? Brushes.White : _fgBrush;
+                ecoBtn.Background = ecoState
+                    ? (ecoBtn.IsMouseOver ? ecoActiveHoverBg : ecoActiveBg)
+                    : (ecoBtn.IsMouseOver ? ecoOffHoverBg : ecoOffBg);
+                ecoBtn.BorderBrush = ecoState ? ecoActiveBorder : ecoOffBorder;
+
+                batIconHost.Content = hasBattery
+                    ? VectorIcons.CreateBatteryIcon(_fgBrush, batPct, batCharging, ecoState)
+                    : VectorIcons.CreateLeafIcon(ecoState ? ecoAmberText : _fgBrush);
+
+                if (hasBattery)
+                {
+                    batSubTxt.Text = ecoState ? ("Economia ativa · " + baseBatStatus) : baseBatStatus;
+                }
+                else
+                {
+                    batSubTxt.Text = ecoState ? "Ativada · Reduzindo uso em segundo plano" : baseBatStatus;
+                }
+                batSubTxt.Foreground = ecoState ? ecoAmberText : _subBrush;
+            };
+
+            refreshEcoVisual();
+
+            ecoBtn.MouseEnter += delegate
+            {
+                ecoBtn.Background = ecoState ? ecoActiveHoverBg : ecoOffHoverBg;
+            };
+            ecoBtn.MouseLeave += delegate
+            {
+                ecoBtn.Background = ecoState ? ecoActiveBg : ecoOffBg;
+            };
+
+            bool ecoToggling = false;
+            ecoBtn.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                if (ecoToggling) return;
+                ecoToggling = true;
+                bool targetState = !ecoState;
+                ecoState = targetState;
+                refreshEcoVisual();
+                VectorIcons.PulseIconScale(ecoBtn);
+
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    bool ok = BatterySaverService.SetEnabled(targetState);
+                    bool actual = ok ? targetState : BatterySaverService.IsEnabled();
+                    Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        ecoToggling = false;
+                        if (!IsLoaded) return;
+                        ecoState = actual;
+                        refreshEcoVisual();
+                    }));
+                });
+            };
+
+            batCard.Child = batRow;
+            root.Children.Add(batCard);
 
             // 5. Expandable Power Options Drawer
             _powerDrawer = BuildPowerDrawer();
@@ -3195,12 +3364,26 @@ namespace MyDock
             public string PinPath { get; set; }
             public string Arguments { get; set; }
             public string Keywords { get; set; }
+            public string NormName { get; set; }
+            public string NormKeywords { get; set; }
             public int CategoryPriority { get; set; } // 0 = app, 1 = system/settings, 2 = recent file
             public bool CanPin { get; set; }
             public Action Action { get; set; }
+            public Border CachedTile { get; set; }
+            public Image CachedImage { get; set; }
+            public bool IconLoadQueued { get; set; }
         }
 
         private bool _isClosing = false;
+        private bool _allowRealClose = false;
+        private bool _appsLoaded = false;
+        private bool _suppressDeactivateHide = false;
+        private bool _suppressSearchEvent = false;
+        private string _lastRenderedQuery = null;
+        private string _themeKey = "";
+        private readonly System.Windows.Threading.DispatcherTimer _searchDebounceTimer;
+
+        public string ThemeKey { get { return _themeKey; } }
 
         public void SafeClose()
         {
@@ -3208,8 +3391,62 @@ namespace MyDock
             _isClosing = true;
             Dispatcher.BeginInvoke(new Action(delegate
             {
-                try { Close(); } catch { }
+                try
+                {
+                    if (_allowRealClose) Close();
+                    else Hide();
+                }
+                catch { }
+                finally
+                {
+                    _isClosing = false;
+                }
             }));
+        }
+
+        public void ForceClose()
+        {
+            _allowRealClose = true;
+            _isClosing = true;
+            try { Close(); } catch { }
+        }
+
+        public void ShowAt(double leftX, double topY)
+        {
+            _isClosing = false;
+            _suppressDeactivateHide = true;
+            _searchDebounceTimer.Stop();
+            Left = leftX;
+            Top = topY;
+
+            // Show immediately before resetting search state so opening feels instant
+            if (!IsVisible) Show();
+            Activate();
+            _searchBox.Focus();
+            Keyboard.Focus(_searchBox);
+
+            if (_appsLoaded)
+            {
+                if (!string.IsNullOrEmpty(_searchBox.Text))
+                {
+                    _suppressSearchEvent = true;
+                    _searchBox.Text = "";
+                    _suppressSearchEvent = false;
+                    _maxShown = 36;
+                    _selectedIndex = -1;
+                    RenderFilteredApps("");
+                }
+                else
+                {
+                    _selectedIndex = -1;
+                    UpdateLauncherSelectionVisual(false);
+                }
+            }
+
+            Dispatcher.BeginInvoke(new Action(delegate
+            {
+                _suppressDeactivateHide = false;
+            }), System.Windows.Threading.DispatcherPriority.Input);
         }
 
         private readonly DockConfig _config;
@@ -3221,7 +3458,7 @@ namespace MyDock
         private readonly TextBox _searchBox;
         private readonly WrapPanel _appsGrid;
         private readonly Button _moreButton;
-        private int _maxShown = 60;
+        private int _maxShown = 36;
         private List<LauncherItem> _items = new List<LauncherItem>();
         private readonly List<LauncherItem> _renderedItems = new List<LauncherItem>();
         private readonly List<Border> _renderedTiles = new List<Border>();
@@ -3245,6 +3482,7 @@ namespace MyDock
             SnapsToDevicePixels = true;
             TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
 
+            _themeKey = config.Theme ?? "Dark";
             ThemePalette palette = ThemePalette.Get(config.Theme);
             VectorIcons.ApplyModernScrollBar(this, palette.IsLight);
             Brush bgBrush = palette.PopupBg;
@@ -3254,19 +3492,19 @@ namespace MyDock
             _subBrush = palette.SubFg;
             _accentBrush = palette.Accent;
 
-            Grid shellWrap = new Grid { Margin = new Thickness(8) };
+            Grid shellWrap = new Grid { Margin = new Thickness(0, 0, 10, 10) };
             Border shellShadow = new Border
             {
                 Background = bgBrush,
-                CornerRadius = new CornerRadius(16),
+                CornerRadius = new CornerRadius(0, 0, 16, 0),
                 Effect = new DropShadowEffect { Color = Colors.Black, BlurRadius = 22, ShadowDepth = 6, Opacity = 0.5 }
             };
             Border shell = new Border
             {
                 Background = Brushes.Transparent,
                 BorderBrush = borderBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(16),
+                BorderThickness = new Thickness(0, 0, 1, 1),
+                CornerRadius = new CornerRadius(0, 0, 16, 0),
                 Padding = new Thickness(14)
             };
             shellWrap.Children.Add(shellShadow);
@@ -3297,11 +3535,21 @@ namespace MyDock
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            _searchBox.TextChanged += delegate
+            _searchDebounceTimer = new System.Windows.Threading.DispatcherTimer();
+            _searchDebounceTimer.Interval = TimeSpan.FromMilliseconds(55);
+            _searchDebounceTimer.Tick += delegate
             {
-                _maxShown = 60;
+                _searchDebounceTimer.Stop();
+                _maxShown = 36;
                 _selectedIndex = -1;
                 RenderFilteredApps(_searchBox.Text);
+            };
+
+            _searchBox.TextChanged += delegate
+            {
+                if (_suppressSearchEvent) return;
+                _searchDebounceTimer.Stop();
+                _searchDebounceTimer.Start();
             };
             _searchBox.PreviewKeyDown += delegate(object s, KeyEventArgs e)
             {
@@ -3324,6 +3572,14 @@ namespace MyDock
                 else if (e.Key == Key.Enter)
                 {
                     e.Handled = true;
+                    // Flush any pending debounced search immediately so Enter hits the latest match
+                    if (_searchDebounceTimer.IsEnabled)
+                    {
+                        _searchDebounceTimer.Stop();
+                        _maxShown = 36;
+                        _selectedIndex = -1;
+                        RenderFilteredApps(_searchBox.Text);
+                    }
                     LauncherItem target = (_selectedIndex >= 0 && _selectedIndex < _renderedItems.Count)
                         ? _renderedItems[_selectedIndex]
                         : _firstMatch;
@@ -3362,7 +3618,7 @@ namespace MyDock
             bd.AppendChild(cp);
             tpl.VisualTree = bd;
             winStartBtn.Template = tpl;
-            winStartBtn.Click += delegate { Close(); Win32Interop.SendWinKey(); };
+            winStartBtn.Click += delegate { SafeClose(); Win32Interop.SendWinKey(); };
             DockPanel.SetDock(winStartBtn, Dock.Bottom);
             root.Children.Add(winStartBtn);
 
@@ -3391,7 +3647,8 @@ namespace MyDock
             _moreButton.Template = moreTpl;
             _moreButton.Click += delegate
             {
-                _maxShown += 60;
+                _maxShown += 36;
+                _lastRenderedQuery = null;
                 RenderFilteredApps(_searchBox.Text);
             };
             DockPanel.SetDock(_moreButton, Dock.Bottom);
@@ -3418,23 +3675,90 @@ namespace MyDock
 
             Loaded += delegate
             {
-                Left = VectorIcons.ClampPopupLeft(config, this, leftX);
+                Left = leftX;
                 Top = topY;
                 Activate();
                 _searchBox.Focus();
-                LoadAppsAsync();
+                Keyboard.Focus(_searchBox);
+                if (!_appsLoaded)
+                {
+                    LoadAppsAsync();
+                }
             };
 
-            Closing += delegate { _isClosing = true; };
-            Deactivated += delegate { SafeClose(); };
+            Closing += delegate(object s, System.ComponentModel.CancelEventArgs e)
+            {
+                if (!_allowRealClose)
+                {
+                    e.Cancel = true;
+                    Hide();
+                    return;
+                }
+                _isClosing = true;
+            };
+            Deactivated += delegate
+            {
+                if (!_suppressDeactivateHide) SafeClose();
+            };
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.Key == Key.Escape) SafeClose();
             };
         }
 
+        private List<LauncherItem> BuildLauncherItems()
+        {
+            List<LauncherItem> items = new List<LauncherItem>();
+            try
+            {
+                foreach (InstalledAppInfo app in InstalledAppsService.GetInstalledApps(false))
+                {
+                    string launchPath = app.IsUwp && !string.IsNullOrEmpty(app.AppUserModelId)
+                        ? ("shell:AppsFolder\\" + app.AppUserModelId)
+                        : app.ShortcutPath;
+                    string iconPath = !string.IsNullOrEmpty(app.ShortcutPath)
+                        ? app.ShortcutPath
+                        : (!string.IsNullOrEmpty(app.TargetPath) ? app.TargetPath : launchPath);
+
+                    string kw = GetCommonAliases(app.Name);
+                    items.Add(new LauncherItem
+                    {
+                        Name = app.Name,
+                        IconPath = iconPath,
+                        LaunchPath = launchPath,
+                        PinPath = app.TargetPath,
+                        Arguments = app.Arguments,
+                        Keywords = kw,
+                        NormName = NormalizeSearchText(app.Name),
+                        NormKeywords = NormalizeSearchText(kw),
+                        CategoryPriority = 0,
+                        CanPin = !app.IsUwp && !string.IsNullOrEmpty(app.TargetPath)
+                    });
+                }
+                AddQuickActions(items);
+                AddRecentFiles(items);
+                foreach (LauncherItem it in items)
+                {
+                    if (it.NormName == null) it.NormName = NormalizeSearchText(it.Name);
+                    if (it.NormKeywords == null) it.NormKeywords = NormalizeSearchText(it.Keywords ?? "");
+                }
+            }
+            catch { }
+            return items;
+        }
+
         private void LoadAppsAsync()
         {
+            // Fast path: if background warm-up already finished, render immediately without flicker
+            if (InstalledAppsService.IsCacheReady)
+            {
+                _items = BuildLauncherItems();
+                _appsLoaded = true;
+                _maxShown = 36;
+                RenderFilteredApps(_searchBox.Text);
+                return;
+            }
+
             _appsGrid.Children.Clear();
             _appsGrid.Children.Add(new TextBlock
             {
@@ -3446,40 +3770,14 @@ namespace MyDock
 
             ThreadPool.QueueUserWorkItem(delegate
             {
-                List<LauncherItem> items = new List<LauncherItem>();
-                try
-                {
-                    foreach (InstalledAppInfo app in InstalledAppsService.GetInstalledApps(false))
-                    {
-                        string launchPath = app.IsUwp && !string.IsNullOrEmpty(app.AppUserModelId)
-                            ? ("shell:AppsFolder\\" + app.AppUserModelId)
-                            : app.ShortcutPath;
-                        string iconPath = !string.IsNullOrEmpty(app.ShortcutPath)
-                            ? app.ShortcutPath
-                            : (!string.IsNullOrEmpty(app.TargetPath) ? app.TargetPath : "");
-
-                        items.Add(new LauncherItem
-                        {
-                            Name = app.Name,
-                            IconPath = iconPath,
-                            LaunchPath = launchPath,
-                            PinPath = app.TargetPath,
-                            Arguments = app.Arguments,
-                            Keywords = GetCommonAliases(app.Name),
-                            CategoryPriority = 0,
-                            CanPin = !app.IsUwp && !string.IsNullOrEmpty(app.TargetPath)
-                        });
-                    }
-                    AddQuickActions(items);
-                    AddRecentFiles(items);
-                }
-                catch { }
+                List<LauncherItem> items = BuildLauncherItems();
 
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (!IsLoaded) return;
                     _items = items;
-                    _maxShown = 60;
+                    _appsLoaded = true;
+                    _maxShown = 36;
                     RenderFilteredApps(_searchBox.Text);
                 }));
             });
@@ -3531,8 +3829,8 @@ namespace MyDock
         {
             if (string.IsNullOrEmpty(normQuery)) return 100 - (item.CategoryPriority * 10);
 
-            string normName = NormalizeSearchText(item.Name);
-            string normKeywords = NormalizeSearchText(item.Keywords ?? "");
+            string normName = item.NormName ?? NormalizeSearchText(item.Name);
+            string normKeywords = item.NormKeywords ?? NormalizeSearchText(item.Keywords ?? "");
 
             // 1. Exact match
             if (normName == normQuery) return 1000 - item.CategoryPriority;
@@ -3661,11 +3959,17 @@ namespace MyDock
 
         private void RenderFilteredApps(string query)
         {
+            string q = (query ?? "").Trim();
+            if (_lastRenderedQuery != null && _lastRenderedQuery == q && _renderedItems.Count > 0 && _appsGrid.Children.Count > 0)
+            {
+                return;
+            }
+            _lastRenderedQuery = q;
+
             _appsGrid.Children.Clear();
             _renderedItems.Clear();
             _renderedTiles.Clear();
             _firstMatch = null;
-            string q = (query ?? "").Trim();
 
             int shown = 0;
             int matched = 0;
@@ -3798,88 +4102,141 @@ namespace MyDock
         {
             LauncherItem captured = item;
             int tileIndex = _renderedItems.Count;
-            Border tile = new Border
-            {
-                Width = 96,
-                Height = 84,
-                CornerRadius = new CornerRadius(10),
-                BorderThickness = new Thickness(1.4),
-                BorderBrush = Brushes.Transparent,
-                Margin = new Thickness(2, 4, 2, 4),
-                Padding = new Thickness(6, 8, 6, 6),
-                Background = Brushes.Transparent,
-                Cursor = Cursors.Hand,
-                ToolTip = tooltip
-            };
 
-            tile.MouseEnter += delegate
+            Border tile = captured.CachedTile;
+            if (tile == null)
             {
-                _selectedIndex = tileIndex;
-                UpdateLauncherSelectionVisual(false);
-            };
-            tile.MouseLeave += delegate
-            {
-                if (_selectedIndex == tileIndex)
+                tile = new Border
                 {
-                    tile.Background = _cardBrush;
-                    tile.BorderBrush = _accentBrush;
-                }
-                else
+                    Width = 96,
+                    Height = 84,
+                    CornerRadius = new CornerRadius(10),
+                    BorderThickness = new Thickness(1.4),
+                    BorderBrush = Brushes.Transparent,
+                    Margin = new Thickness(2, 4, 2, 4),
+                    Padding = new Thickness(6, 8, 6, 6),
+                    Background = Brushes.Transparent,
+                    Cursor = Cursors.Hand,
+                    ToolTip = tooltip
+                };
+
+                tile.MouseEnter += delegate
                 {
-                    tile.Background = Brushes.Transparent;
-                    tile.BorderBrush = Brushes.Transparent;
-                }
-            };
-
-            StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
-            Image img = new Image
-            {
-                Width = 34,
-                Height = 34,
-                Stretch = Stretch.Uniform,
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Source = IconExtractor.GetIconForPath(captured.IconPath, IntPtr.Zero)
-            };
-            RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
-
-            TextBlock lbl = new TextBlock
-            {
-                Text = captured.Name,
-                FontSize = 11,
-                Foreground = _fgBrush,
-                TextAlignment = TextAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                TextWrapping = TextWrapping.Wrap,
-                MaxHeight = 30,
-                Margin = new Thickness(0, 5, 0, 0)
-            };
-
-            sp.Children.Add(img);
-            sp.Children.Add(lbl);
-            tile.Child = sp;
-
-            tile.MouseLeftButtonUp += delegate { LaunchApp(captured); };
-
-            ContextMenu cm = new ContextMenu();
-            MenuItem openMi = new MenuItem { Header = "Abrir" };
-            openMi.Click += delegate { LaunchApp(captured); };
-            cm.Items.Add(openMi);
-
-            if (captured.CanPin && !string.IsNullOrEmpty(captured.PinPath))
-            {
-                MenuItem pinMi = new MenuItem { Header = "Fixar na MyDock" };
-                pinMi.Click += delegate
-                {
-                    if (PinnedAppsService.TryAdd(_config, captured.Name, captured.PinPath, captured.Arguments) != null)
+                    if (tile.Tag is int)
                     {
-                        _config.Save();
-                        _dock.RefreshDockItems(true);
+                        _selectedIndex = (int)tile.Tag;
+                        UpdateLauncherSelectionVisual(false);
                     }
                 };
-                cm.Items.Add(pinMi);
-            }
-            tile.ContextMenu = cm;
+                tile.MouseLeave += delegate
+                {
+                    int idx = (tile.Tag is int) ? (int)tile.Tag : -1;
+                    if (_selectedIndex == idx)
+                    {
+                        tile.Background = _cardBrush;
+                        tile.BorderBrush = _accentBrush;
+                    }
+                    else
+                    {
+                        tile.Background = Brushes.Transparent;
+                        tile.BorderBrush = Brushes.Transparent;
+                    }
+                };
 
+                StackPanel sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                Image img = new Image
+                {
+                    Width = 34,
+                    Height = 34,
+                    Stretch = Stretch.Uniform,
+                    HorizontalAlignment = HorizontalAlignment.Center
+                };
+                RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
+
+                // Never block UI thread on Shell/disk icon extraction: check cache first, load async if missing
+                ImageSource cachedIcon = IconExtractor.TryGetCachedIcon(captured.IconPath);
+                if (cachedIcon != null)
+                {
+                    img.Source = cachedIcon;
+                }
+                else if (!string.IsNullOrEmpty(captured.IconPath) && !captured.IconLoadQueued)
+                {
+                    captured.IconLoadQueued = true;
+                    string iconPath = captured.IconPath;
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        ImageSource loaded = IconExtractor.GetIconForPath(iconPath, IntPtr.Zero);
+                        if (loaded != null)
+                        {
+                            Dispatcher.BeginInvoke(new Action(delegate
+                            {
+                                if (captured.CachedImage != null)
+                                    captured.CachedImage.Source = loaded;
+                            }));
+                        }
+                    });
+                }
+
+                TextBlock lbl = new TextBlock
+                {
+                    Text = captured.Name,
+                    FontSize = 11,
+                    Foreground = _fgBrush,
+                    TextAlignment = TextAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    TextWrapping = TextWrapping.Wrap,
+                    MaxHeight = 30,
+                    Margin = new Thickness(0, 5, 0, 0)
+                };
+
+                sp.Children.Add(img);
+                sp.Children.Add(lbl);
+                tile.Child = sp;
+
+                tile.MouseLeftButtonUp += delegate { LaunchApp(captured); };
+
+                // Build context menu lazily so rendering tiles stays instant
+                tile.ContextMenu = new ContextMenu();
+                tile.ContextMenuOpening += delegate
+                {
+                    ContextMenu cm = tile.ContextMenu;
+                    if (cm == null || cm.Items.Count > 0) return;
+
+                    MenuItem openMi = new MenuItem { Header = "Abrir" };
+                    openMi.Click += delegate { LaunchApp(captured); };
+                    cm.Items.Add(openMi);
+
+                    if (captured.CanPin && !string.IsNullOrEmpty(captured.PinPath))
+                    {
+                        MenuItem pinMi = new MenuItem { Header = "Fixar na MyDock" };
+                        pinMi.Click += delegate
+                        {
+                            if (PinnedAppsService.TryAdd(_config, captured.Name, captured.PinPath, captured.Arguments) != null)
+                            {
+                                _config.Save();
+                                _dock.RefreshDockItems(true);
+                            }
+                        };
+                        cm.Items.Add(pinMi);
+                    }
+                };
+
+                captured.CachedTile = tile;
+                captured.CachedImage = img;
+            }
+            else
+            {
+                // If icon finished caching while tile was detached, bind it immediately
+                if (captured.CachedImage != null && captured.CachedImage.Source == null)
+                {
+                    ImageSource c = IconExtractor.TryGetCachedIcon(captured.IconPath);
+                    if (c != null) captured.CachedImage.Source = c;
+                }
+                tile.Background = Brushes.Transparent;
+                tile.BorderBrush = Brushes.Transparent;
+            }
+
+            tile.Tag = tileIndex;
             _renderedItems.Add(captured);
             _renderedTiles.Add(tile);
             _appsGrid.Children.Add(tile);
@@ -4084,7 +4441,7 @@ namespace MyDock
 
         private void ActivateTrayApp(TrayAppInfo app)
         {
-            Close();
+            SafeClose();
             string exeName = System.IO.Path.GetFileName(app.ExecutablePath);
             if (string.Equals(exeName, "MyDock.exe", StringComparison.OrdinalIgnoreCase))
             {
@@ -4096,14 +4453,33 @@ namespace MyDock
                 try { Process.Start(new ProcessStartInfo("windowsdefender:") { UseShellExecute = true }); } catch { }
                 return;
             }
-            if (app.MainWindowHandle != IntPtr.Zero)
+
+            IntPtr targetHwnd = Win32Interop.FindBestAppWindowForPid((uint)app.ProcessId, true);
+            if (targetHwnd == IntPtr.Zero && app.MainWindowHandle != IntPtr.Zero && Win32Interop.IsRealAppWindow(app.MainWindowHandle, true))
             {
-                Win32Interop.FocusOrToggleWindow(app.MainWindowHandle);
+                targetHwnd = app.MainWindowHandle;
+            }
+            if (targetHwnd == IntPtr.Zero)
+            {
+                targetHwnd = Win32Interop.FindHiddenTrayWindowByPath(app.ExecutablePath, "");
+            }
+
+            if (targetHwnd != IntPtr.Zero)
+            {
+                Win32Interop.ForceForegroundWindow(targetHwnd);
                 return;
             }
+
             try
             {
-                Process.Start(new ProcessStartInfo(app.ExecutablePath) { UseShellExecute = true });
+                ProcessStartInfo psi = new ProcessStartInfo(app.ExecutablePath) { UseShellExecute = true };
+                if (File.Exists(app.ExecutablePath))
+                {
+                    string workDir = System.IO.Path.GetDirectoryName(app.ExecutablePath);
+                    if (!string.IsNullOrEmpty(workDir) && Directory.Exists(workDir))
+                        psi.WorkingDirectory = workDir;
+                }
+                Process.Start(psi);
             }
             catch { }
         }

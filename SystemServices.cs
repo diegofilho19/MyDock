@@ -1399,7 +1399,43 @@ namespace MyDock
         }
 
         private static List<InstalledAppInfo> _cachedApps = null;
+        private static bool _warmedUp = false;
         private static readonly object _lock = new object();
+
+        public static bool IsCacheReady
+        {
+            get { lock (_lock) { return _cachedApps != null; } }
+        }
+
+        public static void WarmUpAsync()
+        {
+            lock (_lock)
+            {
+                if (_warmedUp) return;
+                _warmedUp = true;
+            }
+
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    List<InstalledAppInfo> apps = GetInstalledApps(false);
+                    // Pre-cache all app icons in background so typing never stalls on Shell I/O
+                    for (int i = 0; i < apps.Count; i++)
+                    {
+                        InstalledAppInfo a = apps[i];
+                        string iconPath = !string.IsNullOrEmpty(a.ShortcutPath)
+                            ? a.ShortcutPath
+                            : (!string.IsNullOrEmpty(a.TargetPath) ? a.TargetPath : (a.IsUwp && !string.IsNullOrEmpty(a.AppUserModelId) ? ("shell:AppsFolder\\" + a.AppUserModelId) : ""));
+                        if (!string.IsNullOrEmpty(iconPath) && IconExtractor.TryGetCachedIcon(iconPath) == null)
+                        {
+                            IconExtractor.GetIconForPath(iconPath, IntPtr.Zero);
+                        }
+                    }
+                }
+                catch { }
+            });
+        }
 
         public static List<InstalledAppInfo> GetInstalledApps(bool forceRefresh)
         {
@@ -1720,13 +1756,16 @@ namespace MyDock
                                 continue;
                         }
 
-                        // Deduplicate by exact executable path (preferring an instance with a main window handle)
+                        // Resolve the real UI window (including hidden-to-tray windows, ignoring dummy helper windows like Winit 14x14 targets)
+                        IntPtr bestHwnd = Win32Interop.FindBestAppWindowForPid((uint)p.Id, true);
+
+                        // Deduplicate by exact executable path (preferring an instance with a real app window handle)
                         TrayAppInfo existing;
                         if (byExePath.TryGetValue(path, out existing))
                         {
-                            if (existing.MainWindowHandle == IntPtr.Zero && p.MainWindowHandle != IntPtr.Zero)
+                            if (existing.MainWindowHandle == IntPtr.Zero && bestHwnd != IntPtr.Zero)
                             {
-                                existing.MainWindowHandle = p.MainWindowHandle;
+                                existing.MainWindowHandle = bestHwnd;
                                 existing.ProcessId = p.Id;
                             }
                             continue;
@@ -1756,7 +1795,7 @@ namespace MyDock
                             Name = friendly,
                             ExecutablePath = path,
                             ProcessId = p.Id,
-                            MainWindowHandle = p.MainWindowHandle
+                            MainWindowHandle = bestHwnd
                         };
                     }
                     catch { }
@@ -1974,6 +2013,261 @@ namespace MyDock
                 }
                 catch { }
             }
+        }
+    }
+
+    public static class BatterySaverService
+    {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SYSTEM_POWER_STATUS
+        {
+            public byte ACLineStatus;
+            public byte BatteryFlag;
+            public byte BatteryLifePercent;
+            public byte SystemStatusFlag;
+            public int BatteryLifeTime;
+            public int BatteryFullLifeTime;
+        }
+
+        [DllImport("kernel32.dll")]
+        private static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS sps);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr hMem);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerGetActiveScheme(IntPtr UserRootPowerKey, out IntPtr ActivePolicyGuid);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerSetActiveScheme(IntPtr UserRootPowerKey, ref Guid SchemeGuid);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerReadACValueIndex(
+            IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid,
+            ref Guid PowerSettingGuid, out uint AcValueIndex);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerReadDCValueIndex(
+            IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid,
+            ref Guid PowerSettingGuid, out uint DcValueIndex);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerWriteACValueIndex(
+            IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid,
+            ref Guid PowerSettingGuid, uint AcValueIndex);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerWriteDCValueIndex(
+            IntPtr RootPowerKey, ref Guid SchemeGuid, ref Guid SubGroupOfPowerSettingsGuid,
+            ref Guid PowerSettingGuid, uint DcValueIndex);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerGetActualOverlayScheme(out Guid ActualOverlayGuid);
+
+        [DllImport("powrprof.dll")]
+        private static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);
+
+        private static readonly Guid SubEnergySaver = new Guid("de830923-a562-41af-a086-e3a2c6bad2da");
+        private static readonly Guid SettingBattThreshold = new Guid("e69653ca-cf7f-4f05-aa73-cb833fa90ad4");
+        private static readonly Guid OverlayBetterBattery = new Guid("961cc777-2547-4f9d-8174-7d86181b8a7a");
+
+        private static bool _cachedEnabled = false;
+        private static int _lastCheckTick = 0;
+        private static bool _hasCached = false;
+
+        private static string RestoreFilePath
+        {
+            get
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "MyDock");
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                return Path.Combine(dir, "battery_saver_restore.txt");
+            }
+        }
+
+        private static bool TryGetActiveSchemeGuid(out Guid scheme)
+        {
+            scheme = Guid.Empty;
+            IntPtr ptr = IntPtr.Zero;
+            try
+            {
+                if (PowerGetActiveScheme(IntPtr.Zero, out ptr) == 0 && ptr != IntPtr.Zero)
+                {
+                    scheme = (Guid)Marshal.PtrToStructure(ptr, typeof(Guid));
+                    return true;
+                }
+            }
+            catch { }
+            finally
+            {
+                if (ptr != IntPtr.Zero) LocalFree(ptr);
+            }
+            return false;
+        }
+
+        public static bool IsEnabledFast()
+        {
+            int now = Environment.TickCount;
+            if (_hasCached && unchecked(now - _lastCheckTick) < 2500)
+            {
+                return _cachedEnabled;
+            }
+            return IsEnabled();
+        }
+
+        public static bool IsEnabled()
+        {
+            bool active = false;
+            try
+            {
+                SYSTEM_POWER_STATUS sps;
+                if (GetSystemPowerStatus(out sps) && sps.SystemStatusFlag == 1)
+                {
+                    active = true;
+                }
+
+                if (!active)
+                {
+                    try
+                    {
+                        using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Power"))
+                        {
+                            if (k != null)
+                            {
+                                object val = k.GetValue("EnergySaverState");
+                                if (val is int && (int)val == 1)
+                                {
+                                    active = true;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
+
+                if (!active)
+                {
+                    Guid scheme;
+                    if (TryGetActiveSchemeGuid(out scheme))
+                    {
+                        Guid sub = SubEnergySaver;
+                        Guid set = SettingBattThreshold;
+                        uint dc = 0;
+                        if (PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, out dc) == 0 && dc >= 100)
+                        {
+                            active = true;
+                        }
+                    }
+                }
+
+                if (!active && File.Exists(RestoreFilePath))
+                {
+                    Guid curOverlay;
+                    if (PowerGetActualOverlayScheme(out curOverlay) == 0 && curOverlay == OverlayBetterBattery)
+                    {
+                        active = true;
+                    }
+                }
+            }
+            catch { }
+
+            _cachedEnabled = active;
+            _lastCheckTick = Environment.TickCount;
+            _hasCached = true;
+            return active;
+        }
+
+        public static bool SetEnabled(bool enable)
+        {
+            try
+            {
+                Guid scheme;
+                if (!TryGetActiveSchemeGuid(out scheme))
+                    return false;
+
+                Guid sub = SubEnergySaver;
+                Guid set = SettingBattThreshold;
+
+                if (enable)
+                {
+                    uint curDc = 20;
+                    uint curAc = 0;
+                    PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, out curDc);
+                    PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, out curAc);
+
+                    Guid curOverlay = Guid.Empty;
+                    PowerGetActualOverlayScheme(out curOverlay);
+
+                    // Save previous threshold & power overlay before forcing 100% / BetterBattery
+                    if (curDc < 100 && !File.Exists(RestoreFilePath))
+                    {
+                        try
+                        {
+                            File.WriteAllText(RestoreFilePath, curDc + "|" + curAc + "|" + curOverlay.ToString());
+                        }
+                        catch { }
+                    }
+
+                    uint wDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, 100);
+                    PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, 100);
+                    PowerSetActiveScheme(IntPtr.Zero, ref scheme);
+
+                    Guid eco = OverlayBetterBattery;
+                    uint wOv = PowerSetActiveOverlayScheme(ref eco);
+
+                    if (wDc == 0 || wOv == 0)
+                    {
+                        _cachedEnabled = true;
+                        _lastCheckTick = Environment.TickCount;
+                        _hasCached = true;
+                        return true;
+                    }
+                }
+                else
+                {
+                    uint restoreDc = 20;
+                    uint restoreAc = 0;
+                    Guid restoreOverlay = Guid.Empty;
+
+                    try
+                    {
+                        if (File.Exists(RestoreFilePath))
+                        {
+                            string raw = (File.ReadAllText(RestoreFilePath) ?? "").Trim();
+                            string[] parts = raw.Split('|');
+                            if (parts.Length >= 1) uint.TryParse(parts[0], out restoreDc);
+                            if (parts.Length >= 2) uint.TryParse(parts[1], out restoreAc);
+                            if (parts.Length >= 3)
+                            {
+                                try { restoreOverlay = new Guid(parts[2]); } catch { }
+                            }
+                            File.Delete(RestoreFilePath);
+                        }
+                    }
+                    catch { }
+
+                    if (restoreDc >= 100) restoreDc = 20;
+                    if (restoreAc >= 100) restoreAc = 0;
+
+                    uint wDc = PowerWriteDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, restoreDc);
+                    PowerWriteACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref set, restoreAc);
+                    PowerSetActiveScheme(IntPtr.Zero, ref scheme);
+                    uint wOv = PowerSetActiveOverlayScheme(ref restoreOverlay);
+
+                    if (wDc == 0 || wOv == 0)
+                    {
+                        _cachedEnabled = false;
+                        _lastCheckTick = Environment.TickCount;
+                        _hasCached = true;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+
+            return IsEnabled() == enable;
         }
     }
 }

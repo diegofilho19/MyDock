@@ -729,7 +729,8 @@ namespace MyDock
                 _batteryGroup.Visibility = Visibility.Visible;
                 int pct = (int)Math.Round(power.BatteryLifePercent * 100);
                 bool charging = power.PowerLineStatus == System.Windows.Forms.PowerLineStatus.Online;
-                _batteryIconHost.Content = VectorIcons.CreateBatteryIcon(_currentFg, pct, charging);
+                bool eco = BatterySaverService.IsEnabledFast();
+                _batteryIconHost.Content = VectorIcons.CreateBatteryIcon(_currentFg, pct, charging, eco);
                 _batteryPctText.Text = pct + "%";
             }
         }

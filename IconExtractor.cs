@@ -14,6 +14,7 @@ namespace MyDock
     {
         private static readonly Dictionary<string, ImageSource> _cache =
             new Dictionary<string, ImageSource>(StringComparer.OrdinalIgnoreCase);
+        private static readonly object _cacheLock = new object();
         private static ImageSource _recycleBinEmptyIcon = null;
         private static ImageSource _recycleBinFullIcon = null;
 
@@ -63,6 +64,34 @@ namespace MyDock
 
         [DllImport("shell32.dll", EntryPoint = "#727")]
         private static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList ppv);
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+        private static extern int SHCreateItemFromParsingName(
+            string pszPath, IntPtr pbc, ref Guid riid, out IShellItemImageFactory ppv);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SIZE
+        {
+            public int cx;
+            public int cy;
+            public SIZE(int cx, int cy) { this.cx = cx; this.cy = cy; }
+        }
+
+        private const int SIIGBF_RESIZETOFIT = 0x00;
+        private const int SIIGBF_BIGGERSIZEOK = 0x01;
+        private const int SIIGBF_ICONONLY = 0x04;
+
+        [ComImport]
+        [Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B")]
+        [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        private interface IShellItemImageFactory
+        {
+            [PreserveSig]
+            int GetImage(SIZE size, int flags, out IntPtr phbm);
+        }
 
         [ComImport]
         [Guid("46EB5926-582E-4017-9FDF-E8998DAA0950")]
@@ -144,6 +173,18 @@ namespace MyDock
             return null;
         }
 
+        public static ImageSource TryGetCachedIcon(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return null;
+            ImageSource cached;
+            lock (_cacheLock)
+            {
+                if (_cache.TryGetValue(path, out cached))
+                    return cached;
+            }
+            return null;
+        }
+
         public static ImageSource GetIconForPath(string path, IntPtr fallbackHwnd)
         {
             if (string.IsNullOrEmpty(path))
@@ -152,12 +193,34 @@ namespace MyDock
             }
 
             ImageSource cached;
-            if (_cache.TryGetValue(path, out cached))
+            lock (_cacheLock)
             {
-                return cached;
+                if (_cache.TryGetValue(path, out cached))
+                {
+                    return cached;
+                }
             }
 
             ImageSource result = null;
+
+            // For shell:AppsFolder\... (UWP / Microsoft Store apps) and virtual Shell items,
+            // use IShellItemImageFactory which returns crisp native app icons directly.
+            if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
+            {
+                result = TryGetShellItemImage(path, 128, SIIGBF_BIGGERSIZEOK);
+                if (result == null)
+                {
+                    result = TryGetShellItemImage(path, 64, SIIGBF_RESIZETOFIT);
+                }
+                if (result != null)
+                {
+                    lock (_cacheLock)
+                    {
+                        _cache[path] = result;
+                    }
+                }
+                return result;
+            }
 
             // Try Jumbo (256x256) first; fall back to ExtraLarge (48x48) if missing or
             // if Windows returned a small icon padded inside a 256x256 canvas.
@@ -170,6 +233,12 @@ namespace MyDock
             if (result == null)
             {
                 result = TryGetShellIcon(path, SHIL_EXTRALARGE);
+            }
+
+            // Fallback via IShellItemImageFactory for shortcuts/apps with custom or packaged icons
+            if (result == null)
+            {
+                result = TryGetShellItemImage(path, 128, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK);
             }
 
             if (result == null && File.Exists(path))
@@ -196,10 +265,52 @@ namespace MyDock
 
             if (result != null)
             {
-                _cache[path] = result;
+                lock (_cacheLock)
+                {
+                    _cache[path] = result;
+                }
             }
 
             return result;
+        }
+
+        private static ImageSource TryGetShellItemImage(string parsingName, int size, int flags)
+        {
+            IntPtr hBitmap = IntPtr.Zero;
+            try
+            {
+                Guid iid = new Guid("BCC18B79-BA16-442F-80C4-8A59C30C463B");
+                IShellItemImageFactory factory;
+                int hr = SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out factory);
+                if (hr != 0 || factory == null)
+                    return null;
+
+                hr = factory.GetImage(new SIZE(size, size), flags, out hBitmap);
+                if (hr != 0 || hBitmap == IntPtr.Zero)
+                    return null;
+
+                BitmapSource src = Imaging.CreateBitmapSourceFromHBitmap(
+                    hBitmap,
+                    IntPtr.Zero,
+                    Int32Rect.Empty,
+                    BitmapSizeOptions.FromEmptyOptions());
+                if (src != null)
+                {
+                    if (src.CanFreeze) src.Freeze();
+                    return src;
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (hBitmap != IntPtr.Zero)
+                {
+                    DeleteObject(hBitmap);
+                }
+            }
+            return null;
         }
 
         private static bool IsIconSmallInJumboCanvas(ImageSource src)
